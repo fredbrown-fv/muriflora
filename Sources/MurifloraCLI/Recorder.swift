@@ -1,0 +1,153 @@
+import AVFoundation
+import CoreMedia
+import ScreenCaptureKit
+
+/// Host-clock seconds; audio timestamps and the speaker timeline share this clock.
+func hostNow() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+/// Writes one audio track to a file, padding gaps with silence so file time stays in step with the host clock.
+final class TrackWriter {
+    let url: URL
+    private let sessionStart: Double
+    private var file: AVAudioFile?
+    private var framesWritten: AVAudioFramePosition = 0
+    private(set) var peak: Float = 0
+    /// Every buffer written, silence included, in file order: feeds live transcription.
+    var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+
+    init(url: URL, sessionStart: Double) {
+        self.url = url
+        self.sessionStart = sessionStart
+    }
+
+    func append(_ sb: CMSampleBuffer) {
+        guard sb.isValid, sb.numSamples > 0,
+              let desc = sb.formatDescription,
+              var asbd = desc.audioStreamBasicDescription,
+              let format = AVAudioFormat(streamDescription: &asbd),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sb.numSamples))
+        else { return }
+        buffer.frameLength = AVAudioFrameCount(sb.numSamples)
+        do {
+            try sb.copyPCMData(fromRange: 0..<sb.numSamples, into: buffer.mutableAudioBufferList)
+            if file == nil {
+                file = try AVAudioFile(forWriting: url, settings: format.settings,
+                                       commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+            }
+            guard let file else { return }
+            // Pad any gap (Zoom sends nothing while everyone is quiet) so time in the file matches the clock.
+            var pts = sb.presentationTimeStamp.seconds
+            if !pts.isFinite || abs(pts - hostNow()) > 10 { pts = hostNow() }
+            let expected = AVAudioFramePosition(max(0, pts - sessionStart) * format.sampleRate)
+            let gap = expected - framesWritten
+            if gap > AVAudioFramePosition(format.sampleRate * 0.05),
+               let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(gap)) {
+                silence.frameLength = AVAudioFrameCount(gap) // buffers start zeroed
+                try file.write(from: silence)
+                framesWritten += gap
+                onBuffer?(silence)
+            }
+            try file.write(from: buffer)
+            framesWritten += AVAudioFramePosition(buffer.frameLength)
+            onBuffer?(buffer)
+            if let ch = buffer.floatChannelData?[0] {
+                for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(ch[i])) }
+            }
+        } catch {
+            fputs("audio write error (\(url.lastPathComponent)): \(error)\n", stderr)
+        }
+    }
+
+    var seconds: Double { Double(framesWritten) / 48_000 } // tracks are written at 48 kHz; still valid after close()
+
+    func close() { file = nil }
+}
+
+/// Captures Zoom's audio (everyone else) and your microphone (you) as two separate files with ScreenCaptureKit.
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
+    let sessionStart: Double
+    let them: TrackWriter
+    let me: TrackWriter
+    private var stream: SCStream?
+    private let queue = DispatchQueue(label: "muriflora.audio")
+
+    /// segment > 1: a recording resumed after an interruption writes me.2.caf, them.2.caf, …
+    init(dir: URL, segment: Int = 1) {
+        sessionStart = hostNow()
+        them = TrackWriter(url: dir.appendingPathComponent(Segments.file("them", segment)), sessionStart: sessionStart)
+        me = TrackWriter(url: dir.appendingPathComponent(Segments.file("me", segment)), sessionStart: sessionStart)
+    }
+
+    /// allAudio: capture every app's sound (minus this one) instead of only Zoom's.
+    func start(allAudio: Bool) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else { throw MurifloraError("No display found for ScreenCaptureKit.") }
+        let filter: SCContentFilter
+        if allAudio {
+            filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        } else {
+            let zoom = content.applications.filter { $0.bundleIdentifier == ZoomReader.bundleID }
+            guard !zoom.isEmpty else { throw MurifloraError("Zoom isn't running. Start your Zoom meeting first (or use --all-audio).") }
+            filter = SCContentFilter(display: display, including: zoom, exceptingWindows: [])
+        }
+        let cfg = SCStreamConfiguration()
+        cfg.capturesAudio = true
+        cfg.captureMicrophone = true
+        cfg.excludesCurrentProcessAudio = true
+        cfg.sampleRate = 48_000
+        cfg.channelCount = 1
+        // We need no video: keep it as small and slow as allowed.
+        cfg.width = 2
+        cfg.height = 2
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        let s = SCStream(filter: filter, configuration: cfg, delegate: self)
+        try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try s.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue)
+        try await s.startCapture()
+        stream = s
+    }
+
+    func stop() async {
+        try? await stream?.stopCapture()
+        stream = nil
+        queue.sync {
+            them.close()
+            me.close()
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        switch type {
+        case .audio: them.append(sb)
+        case .microphone: me.append(sb)
+        default: break
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        fputs("capture stopped: \(error.localizedDescription)\n", stderr)
+    }
+}
+
+struct MurifloraError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// A meeting recorded in pieces (the recorder was interrupted and resumed). segments.json lists each piece and
+/// how many seconds after the meeting's start it began, so every piece's times line up on one clock.
+struct Segments: Codable {
+    struct Piece: Codable { var n: Int; var offset: Double }
+    var pieces: [Piece] = [Piece(n: 1, offset: 0)]
+
+    static func file(_ track: String, _ n: Int) -> String { n == 1 ? "\(track).caf" : "\(track).\(n).caf" }
+
+    static func load(_ dir: URL) -> Segments {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent("segments.json")),
+              let s = try? JSONDecoder().decode(Segments.self, from: d) else { return Segments() }
+        return s
+    }
+    func save(_ dir: URL) throws { try JSONEncoder().encode(self).write(to: dir.appendingPathComponent("segments.json")) }
+}

@@ -1,0 +1,23 @@
+# build output
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+# recordings and meeting data never belong here (they live in ~/Documents/Muriflora)
+*.caf
+*.wav
+*.aiff
+events.jsonl
+timeline.jsonl
+transcript.md
+summary.md
+chat.md
+# signing material, keys, local settings
+*.p12
+*.pem
+*.key
+*.cer
+.env
+.env.*
+# macOS
+.DS_Store

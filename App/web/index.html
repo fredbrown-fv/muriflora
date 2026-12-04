@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="beach">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muriflora</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="drag"></div>
+    <a class="brand" href="#" data-route="home">
+      <span id="sideLogo"></span>
+      <span>Muri<b>flora</b></span>
+    </a>
+
+    <section class="now" id="now"></section>
+
+    <nav class="nav">
+      <a href="#" data-route="home" class="navlink" id="nav-home">🏖️ Meetings</a>
+      <a href="#" data-route="settings" class="navlink" id="nav-settings">⚙️ Settings</a>
+    </nav>
+
+    <div class="finder">
+      <input id="q" type="search" placeholder="Search titles, people, words…" autocomplete="off">
+      <div class="chips" id="ranges">
+        <button data-range="today">Today</button><button data-range="week">Week</button><button data-range="month">Month</button><button data-range="all" class="on">All</button>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+
+  <main class="main">
+    <div class="drag"></div>
+    <div id="banners"></div>
+    <div id="page"></div>
+  </main>
+</div>
+<div id="pop" class="pop" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

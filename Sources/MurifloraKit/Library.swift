@@ -1,0 +1,119 @@
+import Foundation
+
+/// User settings, shared by the menu-bar app and the `muriflora-cli` command (~/Documents/Muriflora/settings.json).
+public struct Settings: Codable, Equatable, Sendable {
+    /// Days to keep audio (me.caf / them.caf) after a meeting.
+    public var audioDays: Int = 7
+    /// Days to keep transcripts and notes on this Mac.
+    public var transcriptDays: Int = 365
+    /// When a transcript ages out, also move its Google Doc to the Drive trash.
+    public var archiveDeletesDrive: Bool = false
+    /// Open Zoom's chat panel when recording starts, so chat can be captured.
+    public var openChatPanel: Bool = true
+    /// Upload each finished meeting to Google Drive as a Google Doc.
+    public var driveEnabled: Bool = false
+    /// Folder path in Drive, created by Muriflora ("Muriflora/Transcripts").
+    public var driveFolder: String = "Muriflora Transcripts"
+    /// Google OAuth client (Desktop app type) from Google Cloud Console.
+    public var googleClientID: String = ""
+    /// Folder ID once created (so renaming/moving the folder in Drive keeps working).
+    public var driveFolderID: String?
+    public var driveFolderIDFor: String?
+
+    public init() {}
+
+    public static func load() -> Settings {
+        guard let d = try? Data(contentsOf: Paths.settings),
+              let s = try? JSONDecoder.muriflora.decode(Settings.self, from: d) else { return Settings() }
+        return s
+    }
+
+    public func save() throws {
+        try FileManager.default.createDirectory(at: Paths.root, withIntermediateDirectories: true)
+        try JSONEncoder.muriflora.encode(self).write(to: Paths.settings, options: .atomic)
+    }
+
+    // decode tolerantly: missing keys keep their defaults
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings()
+        audioDays = (try? c.decode(Int.self, forKey: .audioDays)) ?? d.audioDays
+        transcriptDays = (try? c.decode(Int.self, forKey: .transcriptDays)) ?? d.transcriptDays
+        archiveDeletesDrive = (try? c.decode(Bool.self, forKey: .archiveDeletesDrive)) ?? d.archiveDeletesDrive
+        openChatPanel = (try? c.decode(Bool.self, forKey: .openChatPanel)) ?? d.openChatPanel
+        driveEnabled = (try? c.decode(Bool.self, forKey: .driveEnabled)) ?? d.driveEnabled
+        driveFolder = (try? c.decode(String.self, forKey: .driveFolder)) ?? d.driveFolder
+        googleClientID = (try? c.decode(String.self, forKey: .googleClientID)) ?? d.googleClientID
+        driveFolderID = try? c.decode(String.self, forKey: .driveFolderID)
+        driveFolderIDFor = try? c.decode(String.self, forKey: .driveFolderIDFor)
+    }
+}
+
+/// One row of the meeting list (~/Documents/Muriflora/index.json).
+public struct IndexEntry: Codable, Identifiable, Equatable, Sendable {
+    public var id: String             // session folder name
+    public var title: String
+    public var start: Date
+    public var minutes: Int
+    public var people: [String]
+    public var hasAudio: Bool
+    public var local: Bool            // transcript still on this Mac
+    public var driveFileID: String?
+    public var driveURL: String?
+    /// when the Drive copy was last written; nil = never uploaded
+    public var driveSynced: Date?
+    /// edits saved after the last upload
+    public var driveStale: Bool?
+
+    public var dir: URL { Paths.root.appendingPathComponent(id) }
+    /// recording.json present: being recorded now, or the recorder died before finishing
+    public var unfinished: Bool? = nil
+}
+
+public enum MeetingIndex {
+    public static func load() -> [IndexEntry] {
+        guard let d = try? Data(contentsOf: Paths.index),
+              let list = try? JSONDecoder.muriflora.decode([IndexEntry].self, from: d) else { return [] }
+        return list
+    }
+
+    public static func save(_ list: [IndexEntry]) throws {
+        try FileManager.default.createDirectory(at: Paths.root, withIntermediateDirectories: true)
+        let sorted = list.sorted { $0.start > $1.start }
+        try JSONEncoder.muriflora.encode(sorted).write(to: Paths.index, options: .atomic)
+    }
+
+    /// Re-reads every session folder into the index, keeping Drive links and rows for meetings now only on Drive.
+    @discardableResult
+    public static func rebuild() -> [IndexEntry] {
+        let old = Dictionary(load().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let fm = FileManager.default
+        let dirs = ((try? fm.contentsOfDirectory(at: Paths.root, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.hasDirectoryPath && $0.lastPathComponent.first?.isNumber == true }
+        var out: [String: IndexEntry] = [:]
+        for d in dirs {
+            let s = Session(dir: d)
+            guard !s.entries.isEmpty || ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).contains(where: { $0.hasSuffix(".caf") }) else { continue }
+            var e = IndexEntry(id: s.id, title: s.title, start: s.startDate, minutes: Int((s.duration / 60).rounded()),
+                               people: s.people,
+                               hasAudio: ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).contains { $0.hasSuffix(".caf") },
+                               local: true,
+                               unfinished: fm.fileExists(atPath: d.appendingPathComponent("recording.json").path) ? true : nil)
+            if let o = old[s.id] { e.driveFileID = o.driveFileID; e.driveURL = o.driveURL; e.driveSynced = o.driveSynced; e.driveStale = o.driveStale }
+            out[s.id] = e
+        }
+        for (id, o) in old where out[id] == nil && o.driveFileID != nil {
+            var o = o; o.local = false; o.hasAudio = false; out[id] = o
+        }
+        let list = Array(out.values)
+        try? save(list)
+        return list.sorted { $0.start > $1.start }
+    }
+
+    public static func update(_ id: String, _ change: (inout IndexEntry) -> Void) {
+        var list = load()
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        change(&list[i])
+        try? save(list)
+    }
+}
