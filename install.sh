@@ -60,5 +60,6 @@ Next, in the Muriflora window:
   • Click Allow for each permission (Accessibility, Screen & System Audio Recording, Microphone),
     and switch Muriflora on in System Settings when it opens.
   • Click Connect on "Let Claude read your meetings" if you use Claude Code or Claude Desktop.
-Muriflora keeps itself up to date (Settings → Keep Muriflora up to date automatically).
+Muriflora tells you when there's a new version; click Install in About (or turn on
+Settings → Keep Muriflora up to date automatically).
 EOF

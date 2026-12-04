@@ -117,9 +117,10 @@ final class Updates {
     private(set) var installing: String?
     private(set) var installError: String?
 
-    /// On by default: a newer release is installed by itself when nothing is being recorded.
+    /// Off by default, so a release can't reach anyone's Mac without them choosing to install it (if the
+    /// GitHub account were ever compromised). When on, a newer release installs itself while nothing is recorded.
     var autoUpdate: Bool {
-        get { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "autoUpdate"); onChange?() }
     }
 

@@ -466,7 +466,7 @@ function aboutHTML() {
     <p><button class="btn" id="checkUpd" ${a.checking ? "disabled" : ""}>${a.checking ? "Checking…" : "Check for Updates"}</button>
     ${a.repo ? `<a href="#" data-url="https://github.com/${esc(a.repo)}" style="margin-left:10px">github.com/${esc(a.repo)}</a>` : ""}</p>
     ${a.installError ? `<p class="bad">${esc(a.installError)}</p>` : ""}
-    <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Checks once a day and when the app starts, and installs new versions when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
+    <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: Muriflora tells you about new versions and you choose when to install. On: it installs them by itself when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
     <p class="pron">${a.canInstall ? "Updates are built from the copy of the code this app was installed from." : "This copy wasn't installed from a git checkout, so updates are only announced."} Checking sends nothing about you or your meetings.</p></div>
 
   <div class="card"><h2>The name</h2>

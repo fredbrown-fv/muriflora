@@ -28,7 +28,9 @@ Claude runs the installer above and tells you what to click. *For Claude and oth
 
 ### Updates
 
-Muriflora keeps itself up to date: it checks this repository's releases when it starts and once a day, and when there's a newer one it installs it while nothing is being recorded, then reopens. Turn this off in Settings (**Keep Muriflora up to date automatically**); you'll still see **Update to …** in the menus. A version that fails to build is retried after a day, and the log is in `~/Library/Logs/Muriflora/update.log`. Running the installer again also updates.
+Muriflora checks this repository's releases when it starts and once a day. When there's a newer one it shows **Update to …** in its menus and on the About page; click **Install** and it fetches that release, rebuilds, and reopens (a few minutes). Nothing is installed until you click, so a bad release can't reach your Mac by itself.
+
+To have updates install themselves instead, turn on Settings → **Keep Muriflora up to date automatically**: new versions then install while nothing is being recorded. A version that fails to build is retried after a day; the log is in `~/Library/Logs/Muriflora/update.log`. Running the installer again also updates.
 
 ### From a clone
 
