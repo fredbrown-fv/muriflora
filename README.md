@@ -4,25 +4,41 @@
 
 Local Zoom transcripts with real speaker names. No bot joins the call, nothing shows up in Zoom, and no audio leaves your Mac.
 
-Needs macOS 26 or later, the Zoom desktop app, Xcode or the Swift 6.2 toolchain to build, and (for notes) Claude Code.
+Needs macOS 26 or later and the Zoom desktop app. The installer gets Apple's free command-line developer tools if needed. Notes need Claude Code.
 
 ## Install
 
+Paste this into Terminal:
+
 ```bash
-git clone https://github.com/fredbrown-fv/muriflora.git
-cd muriflora
-tools/make-cert.sh   # once: a local signing certificate, so macOS remembers the app's permissions
+curl -fsSL https://raw.githubusercontent.com/fredbrown-fv/muriflora/main/install.sh | zsh
+```
+
+It checks for macOS 26 and Apple's command-line developer tools (and starts their install if they're missing), downloads the code to `~/Library/Application Support/Muriflora/source`, makes a local signing certificate so macOS remembers the app's permissions, then builds Muriflora, puts it in `~/Applications` and opens it. No `sudo`. [Read the script first](install.sh) if you like; it's short.
+
+Then, in the Muriflora window, click **Allow** for each permission and switch Muriflora on in System Settings, and click **Connect** to let Claude read your meetings.
+
+### Or ask Claude to install it
+
+In Claude Code (or the Code tab in the Claude app), say:
+
+> Install Muriflora from https://github.com/fredbrown-fv/muriflora
+
+Claude runs the installer above and tells you what to click. *For Claude and other AI assistants:* run the one-line installer, show the user its output, and stop there. Don't approve macOS permission prompts or System Settings switches yourself: the user turns on Accessibility, Screen & System Audio Recording and Microphone for Muriflora.
+
+### Updates
+
+Muriflora keeps itself up to date: it checks this repository's releases when it starts and once a day, and when there's a newer one it installs it while nothing is being recorded, then reopens. Turn this off in Settings (**Keep Muriflora up to date automatically**); you'll still see **Update to …** in the menus. A version that fails to build is retried after a day, and the log is in `~/Library/Logs/Muriflora/update.log`. Running the installer again also updates.
+
+### From a clone
+
+```bash
+git clone https://github.com/fredbrown-fv/muriflora.git && cd muriflora
+tools/make-cert.sh   # once
 tools/make-app.sh    # builds and installs ~/Applications/Muriflora.app
-open ~/Applications/Muriflora.app
 ```
 
-The app walks you through its three permissions, and offers to connect itself to Claude.
-
-**Updating:** Muriflora checks this repository's releases once a day and shows **Update to …** in its menus when there's a newer one. To install it:
-
-```bash
-git pull && tools/make-app.sh
-```
+The app updates the checkout it was built from.
 
 ## How it works
 

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release
 APP=~/Applications/Muriflora.app
-VERSION=0.3
+VERSION=${MURIFLORA_VERSION:-0.4}   # override only to test updates
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "")
 [ -n "$(git status --porcelain 2>/dev/null)" ] && [ -n "$COMMIT" ] && COMMIT="$COMMIT+"
@@ -42,6 +42,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>MurifloraCommit</key><string>$COMMIT</string>
   <key>MurifloraRepo</key><string>$REPO</string>
+  <key>MurifloraSource</key><string>$(pwd -P)</string>
   <key>NSHumanReadableCopyright</key><string>Muriflora: a wallflower at your meetings.</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>

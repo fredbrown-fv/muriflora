@@ -77,7 +77,8 @@ function navMeeting(to) {
 function renderFoot() {
   const a = ui.state?.app; if (!a) return;
   $("#sideFoot").innerHTML = `<a href="#" data-route="about">About Muriflora</a>`
-    + (a.update ? `<a href="#" data-route="about" class="upd">⬆︎ Update to ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)}</span>`);
+    + (a.installing ? `<span class="upd">Installing ${esc(a.installing)}…</span>`
+      : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ Update to ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)}</span>`);
 }
 
 // ---------- "now" card ----------
@@ -351,6 +352,7 @@ function settingsHTML() {
   <div class="card"><h2>Recording</h2>
     <div class="field"><label>Open Zoom's chat panel when recording starts (needed to capture chat)</label>${sw("openChatPanel", s.openChatPanel)}</div>
     <div class="field"><label>Open Muriflora when I log in (and restart it if it crashes)</label>${sw("atLogin", s.atLogin)}</div>
+    <div class="field"><label>Keep Muriflora up to date automatically</label>${sw("autoUpdate", ui.state.app.autoUpdate)}</div>
     <h2 style="margin-top:14px">Permissions</h2>${perm("accessibility", "Accessibility: read names and chat from Zoom")}${perm("screen", "Screen & System Audio Recording: hear Zoom")}${perm("microphone", "Microphone: hear you")}
   </div>
 
@@ -402,7 +404,7 @@ function syncSettings() {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
-    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled"].includes(id)) send({ [id]: t.checked });
+    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate"].includes(id)) send({ [id]: t.checked });
     if (["audioDays", "transcriptDays", "soundDelay"].includes(id)) send({ [id]: Number(t.value) });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });
   });
@@ -452,7 +454,9 @@ function aboutHTML() {
   const upd = a.update
     ? `<p><b>Muriflora ${esc(a.update.version)} is available.</b> You have ${esc(a.version)}.</p>
        ${a.update.notes ? `<div class="notes-pre">${esc(a.update.notes)}</div>` : ""}
-       <p><button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button></p>`
+       <p>${a.installing ? `<b>Installing ${esc(a.installing)}…</b> This takes a few minutes; Muriflora reopens by itself when it's done.`
+          : a.canInstall ? `<button class="btn primary" id="installUpd">Install ${esc(a.update.version)} now</button> <a href="#" data-url="${esc(a.update.url)}" style="margin-left:8px">What's new</a>`
+          : `<button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button>`}</p>`
     : `<p>${esc(a.updateStatus || "")}${a.lastChecked ? ` <span class="pron">Last checked ${esc(new Date(a.lastChecked).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}.</span>` : ""}</p>`;
   return `<div class="wrap about">
   <div class="top">${LOGO()}<h1>Muriflora</h1><div class="ver">Version ${esc(a.version || "")}${built ? " (" + built + ")" : ""}</div>
@@ -461,7 +465,9 @@ function aboutHTML() {
   <div class="card"><h2>Updates</h2>${upd}
     <p><button class="btn" id="checkUpd" ${a.checking ? "disabled" : ""}>${a.checking ? "Checking…" : "Check for Updates"}</button>
     ${a.repo ? `<a href="#" data-url="https://github.com/${esc(a.repo)}" style="margin-left:10px">github.com/${esc(a.repo)}</a>` : ""}</p>
-    <p class="pron">Muriflora looks for new GitHub releases once a day. Nothing about you or your meetings is sent.</p></div>
+    ${a.installError ? `<p class="bad">${esc(a.installError)}</p>` : ""}
+    <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Checks once a day and when the app starts, and installs new versions when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
+    <p class="pron">${a.canInstall ? "Updates are built from the copy of the code this app was installed from." : "This copy wasn't installed from a git checkout, so updates are only announced."} Checking sends nothing about you or your meetings.</p></div>
 
   <div class="card"><h2>The name</h2>
     <p><b>Muriflora</b> <span class="pron">(mur-ih-FLOR-uh)</span> is a Latin-style name for the wallflower: <i>mūrus</i> is a wall (<i>mūrī</i>, “of the wall”) and <i>flōs, flōris</i> is a flower, the word behind <i>Flōra</i>, the Roman goddess of flowers. It's a made-up compound rather than a word the Romans used; botanists call the plant <i>Erysimum cheiri</i>.</p>
@@ -480,7 +486,9 @@ function aboutHTML() {
     <p class="pron">Meetings are kept in your Documents folder, in Muriflora.</p></div>
   </div>`;
 }
+document.addEventListener("change", e => { if (e.target.id === "autoUpdateAbout") post("settings", { values: { autoUpdate: e.target.checked } }); });
 document.addEventListener("click", e => {
+  if (e.target.id === "installUpd") { e.target.disabled = true; e.target.textContent = "Installing…"; post("installUpdate"); }
   const u = e.target.closest("[data-url]"); if (u) { e.preventDefault(); post("openURL", { url: u.dataset.url }); }
   if (e.target.id === "checkUpd") post("checkUpdates");
 });

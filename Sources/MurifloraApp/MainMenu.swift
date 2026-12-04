@@ -12,8 +12,10 @@ extension AppDelegate {
         app.add("Check for Updates…", dynamicTitle: {
             Updates.shared.available.map { "Update to \($0.version)…" } ?? "Check for Updates…"
         }) { [unowned self] in
-            if let u = Updates.shared.available { NSWorkspace.shared.open(u.url) }
-            else { showPage("about"); Task { await Updates.shared.check() } }
+            showPage("about")
+            if Updates.shared.available != nil && Updates.shared.canInstall { Updates.shared.install() }
+            else if let u = Updates.shared.available { NSWorkspace.shared.open(u.url) }
+            else { Task { await Updates.shared.check() } }
         }
         app.sep()
         app.add("Settings…", key: ",") { [unowned self] in showPage("settings") }

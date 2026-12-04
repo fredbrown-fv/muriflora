@@ -108,6 +108,8 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         full["app"] = [
             "version": u.version, "build": u.build, "commit": u.commit, "repo": u.repo,
             "updateStatus": u.statusText, "checking": u.status == .checking,
+            "autoUpdate": u.autoUpdate, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(),
+            "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
             "lastChecked": u.lastChecked.map { Self.iso.string(from: $0) as Any } ?? NSNull(),
             "mcpAdd": "claude mcp add --scope user muriflora -- \"\(Self.cliPath)\" mcp",
@@ -276,6 +278,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(str("text"), forType: .string)
         case "checkUpdates": Task { await Updates.shared.check() }
+        case "installUpdate": Updates.shared.install()
         case "openURL": if let u = URL(string: str("url")), u.scheme == "https" { NSWorkspace.shared.open(u) }
         case "settings":
             guard let v = m["values"] as? [String: Any] else { return }
@@ -316,6 +319,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["startMode"] as? String, let mode = Prefs.StartMode(rawValue: x) { Prefs.shared.startMode = mode }
         if let x = v["soundDelay"] as? Double { Prefs.shared.soundDelay = x }
         if let x = v["theme"] as? String { Prefs.shared.theme = x }
+        if let x = v["autoUpdate"] as? Bool { Updates.shared.autoUpdate = x }
         if let x = v["appearance"] as? String, let a = Appearance(rawValue: x) { Prefs.shared.appearance = a }
         if let x = v["atLogin"] as? Bool { LoginItem.set(x) }
         if let a = v["alert"] as? [String: Any] {

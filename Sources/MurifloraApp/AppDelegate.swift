@@ -121,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             core.tick()
         }
         if tickCount % 2 == 0 { web.tick() }
+        if tickCount % 60 == 0 {   // a quiet moment to install an update: nothing recording, no meeting on
+            Updates.shared.autoInstallIfReady(idle: !safeMode && core.phase == .idle && !core.inMeeting && core.nudge.state == .quiet)
+        }
         refreshStatus()
     }
 
@@ -191,7 +194,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         b.action("Settings…", symbol: "gearshape", key: ",") { [unowned self] in showPage("settings") }
         b.separator()
         if let u = Updates.shared.available {
-            b.action("Update to Muriflora \(u.version)…", symbol: "arrow.down.circle") { NSWorkspace.shared.open(u.url) }
+            if let v = Updates.shared.installing {
+                b.label("Installing Muriflora \(v)…", symbol: "arrow.down.circle")
+            } else {
+                b.action("Update to Muriflora \(u.version)…", symbol: "arrow.down.circle") {
+                    if Updates.shared.canInstall { Updates.shared.install() } else { NSWorkspace.shared.open(u.url) }
+                }
+            }
         }
         b.action("About Muriflora", symbol: "info.circle") { [unowned self] in showPage("about") }
         b.action("Quit Muriflora", key: "q") { NSApp.terminate(nil) }
