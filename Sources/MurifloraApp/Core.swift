@@ -21,6 +21,14 @@ final class Core {
     var index: [IndexEntry] = []
     var inMeeting = false
     var log: [String] = []
+    /// The note in Zoom's chat telling people the meeting is transcribed: what happened this meeting.
+    enum Notice: Equatable { case none, posting, posted, alreadyThere(String), ask(String), failed(String), toldThemMyself, off }
+    var notice: Notice = .none { didSet { changed(); if needsNoticeAnswer { onNoticeNeeded?() } } }
+    var needsNoticeAnswer: Bool { if case .ask = notice { return true }; if case .failed = notice { return true }; return false }
+    var onNoticeNeeded: (() -> Void)?
+    /// Transcription paused: the recorder keeps running but hears nothing until resumed.
+    var paused = false { didSet { changed() } }
+    private var pauseWhenStarted = false
 
     var onChange: (() -> Void)?
     private var titleCache: (Date, String?) = (.distantPast, nil)
@@ -89,11 +97,42 @@ final class Core {
             problem = nil
             warning = nil
             stopStarted = nil
-            if dir == nil { talking = ""; people = 0; sessionDir = nil; startedAt = Date(); log = [] }
+            if dir == nil { talking = ""; people = 0; sessionDir = nil; startedAt = Date(); log = []; notice = .none }
+            paused = false
             nudge.recordingStarted()
         } catch {
             problem = "Couldn't start the recorder: \(error.localizedDescription)"
             phase = .failed
+        }
+    }
+
+    private var recorderPID: pid_t? { process.map { $0.processIdentifier } ?? adoptedPID }
+
+    // an adopted recorder's output can't be read, so its state is set here
+    func pause() { if let pid = recorderPID, kill(pid, SIGUSR1) == 0, adoptedPID != nil { paused = true } }
+    func resume() { if let pid = recorderPID, kill(pid, SIGUSR2) == 0, adoptedPID != nil { paused = false } }
+
+    /// Stop from a button or menu. While the Zoom meeting is still going, asks first and offers to pause instead.
+    /// (The meeting ending stops the recorder on its own, without asking.)
+    func requestStop() {
+        guard isRecording, phase != .finishing else { return }
+        guard ZoomWatch.meetingWindowOpen() else { stop(); return }
+        let a = NSAlert()
+        a.messageText = "Your Zoom meeting is still going"
+        a.informativeText = paused
+            ? "Stopping ends the transcript for this meeting. Starting again later makes a new one."
+            : "Stopping ends the transcript for this meeting. To leave something out and carry on after, pause instead."
+        a.addButton(withTitle: "Keep Transcribing")          // Return
+        if !paused { a.addButton(withTitle: "Pause Instead") }
+        let stopButton = a.addButton(withTitle: "Stop Anyway")
+        stopButton.hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        let answer = a.runModal()
+        guard isRecording else { return }   // it ended while the question was up
+        switch answer {
+        case .alertFirstButtonReturn: return
+        case .alertSecondButtonReturn: paused ? stop() : pause()
+        default: stop()
         }
     }
 
@@ -138,6 +177,11 @@ final class Core {
             if let dir = sessionDir { appendLog(dir, "--- recorder started (segment) \(Date())") }
             phase = .recording
             reloadIndex()
+            if pauseWhenStarted { pauseWhenStarted = false; pause() }   // it was paused when the last recorder died
+        } else if line.hasPrefix("⏸ Paused") {
+            paused = true
+        } else if line.hasPrefix("▶ Resumed") {
+            paused = false
         } else if line.hasPrefix("["), let r = line.range(of: "talking: ") {
             let parts = line[r.upperBound...].components(separatedBy: "   |   ")
             talking = parts.first.map { $0 == "nobody marked" ? "" : $0.replacingOccurrences(of: #" \(.*\)$"#, with: "", options: .regularExpression) } ?? ""
@@ -148,6 +192,16 @@ final class Core {
         } else if line.hasPrefix("Transcribing") || line.hasPrefix("Writing notes") || line.hasPrefix("■") {
             if phase == .recording { phase = .finishing; stopStarted = stopStarted ?? Date() }
             changed()
+        } else if line.hasPrefix("◇ notice: ") {
+            let rest = line.dropFirst("◇ notice: ".count).split(separator: " ", maxSplits: 1).map(String.init)
+            let detail = rest.count > 1 ? rest[1] : ""
+            switch rest.first ?? "" {
+            case "posted": notice = .posted
+            case "already-there": notice = .alreadyThere(detail)
+            case "ask": notice = .ask(detail)
+            case "failed": notice = .failed(detail)
+            default: notice = .off
+            }
         } else if line.hasPrefix("⚠") {
             warning = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
             changed()
@@ -155,6 +209,31 @@ final class Core {
             problem = String(line.dropFirst("error:".count)).trimmingCharacters(in: .whitespaces)
             changed()
         }
+    }
+
+    /// "Post note in chat" from the reminder.
+    func postNotice() {
+        notice = .posting
+        let dir = sessionDir
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: cliPath)
+        p.arguments = ["notice"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.terminationHandler = { _ in
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            Task { @MainActor in
+                self.notice = text.contains("notice: posted") ? .posted : .failed("couldn't type into Zoom's chat")
+                if let dir { self.appendLog(dir, "--- note in chat: \(self.notice == .posted ? "posted" : "failed") (from the reminder)") }
+            }
+        }
+        do { try p.run() } catch { notice = .failed(error.localizedDescription) }
+    }
+
+    /// "I'll tell them myself".
+    func toldThemMyself() {
+        notice = .toldThemMyself
+        if let dir = sessionDir { appendLog(dir, "--- note in chat: you chose to tell people yourself") }
     }
 
     private func appendLog(_ dir: URL, _ line: String) {
@@ -166,6 +245,7 @@ final class Core {
     // MARK: the recorder ended
 
     private func recorderEnded(status: Int32, signaled: Bool) {
+        paused = false
         process = nil
         adoptedPID = nil
         adoptedWatch = nil
@@ -253,10 +333,12 @@ final class Core {
             let pid = (info?["pid"] as? Int).map { pid_t($0) }
             if let pid, kill(pid, 0) == 0, isOurRecorder(pid) {
                 adopt(pid: pid, dir: dir)
+                paused = info?["paused"] as? Bool ?? false
             } else if Date().timeIntervalSince(e.start) < 6 * 3600, !safeMode, ZoomWatch.meetingWindowOpen(), !isRecording {
                 sessionDir = dir
                 startedAt = e.start
                 segmentStarted = .distantPast   // it ran a while before dying: not a quick failure
+                pauseWhenStarted = info?["paused"] as? Bool ?? false
                 recover(dir)
             } else {
                 finishFromAudio(dir)
@@ -476,5 +558,13 @@ struct Permissions: Equatable {
                 AVCaptureDevice.requestAccess(for: .audio) { _ in }
             } else { openPane("Privacy_Microphone") }
         }
+    }
+}
+
+extension Core.Notice {
+    /// Menu text when someone has already put the note in the chat.
+    var alreadyText: String? {
+        if case .alreadyThere(let by) = self { return "Already noted in chat by \(by): post again" }
+        return nil
     }
 }

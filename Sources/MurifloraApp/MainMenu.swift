@@ -34,7 +34,11 @@ extension AppDelegate {
         file.add("Start Recording", key: "r",
                  enabled: { [unowned self] in core.phase == .idle || core.phase == .failed },
                  dynamicTitle: { [unowned self] in core.inMeeting ? "Record This Zoom Meeting" : "Start Recording" }) { [unowned self] in core.start() }
-        file.add("Stop and Write Transcript", key: ".", enabled: { [unowned self] in core.isRecording }) { [unowned self] in core.stop() }
+        file.add("Pause Transcribing", key: "p", mods: [.command, .shift], enabled: { [unowned self] in core.isRecording && core.phase == .recording },
+                 dynamicTitle: { [unowned self] in core.paused ? "Resume Transcribing" : "Pause Transcribing" }) { [unowned self] in
+            core.paused ? core.resume() : core.pause()
+        }
+        file.add("Stop and Write Transcript", key: ".", enabled: { [unowned self] in core.isRecording }) { [unowned self] in core.requestStop() }
         file.add("Live Transcript", key: "l", mods: [.command, .shift], enabled: { [unowned self] in core.isRecording && core.sessionDir != nil }) { [unowned self] in
             showWindow(); if let d = core.sessionDir { web.open(d.lastPathComponent) }
         }
@@ -111,6 +115,8 @@ extension AppDelegate {
         help.add("Muriflora on GitHub", hidden: { Updates.shared.repoURL == nil }) {
             if let u = Updates.shared.repoURL { NSWorkspace.shared.open(u) }
         }
+        help.add("Report a Problem or Idea…") { [unowned self] in showPage("feedback") }
+        help.sep()
         help.add("Check Permissions…") { [unowned self] in showPage("settings") }
         help.add("Connect Claude to Your Meetings…") { [unowned self] in
             ClaudeSetup.refresh(); showPage("settings"); web.send("scrollTo", ["id": "claudeCard"])

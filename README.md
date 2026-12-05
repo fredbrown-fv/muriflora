@@ -1,10 +1,21 @@
-# Muriflora
+# Muriflora (beta)
+
+> **Beta.** Muriflora is new and still changing. Transcripts can miss or mishear words or put a line under the wrong name, and a Zoom update can break it. Check the transcript before relying on it.
 
 *Muriflora* is a Latin-style name for the wallflower (*murus*, wall + *flos*, flower): it sits quietly at the edge of your meetings and takes notes.
 
 Local Zoom transcripts with real speaker names. No bot joins the call, nothing shows up in Zoom, and no audio leaves your Mac.
 
 Needs macOS 26 or later and the Zoom desktop app. The installer gets Apple's free command-line developer tools if needed. Notes need Claude Code.
+
+## Muriflora in your meeting
+
+If you followed a link from a Zoom chat, someone in your meeting is using Muriflora to keep notes:
+
+- **What it does:** it transcribes the meeting on their Mac, with names taken from Zoom, and keeps the chat. After the meeting Claude writes a summary for them.
+- **No bot:** nothing joins the call and nothing is added to Zoom. Speech is turned into text on their Mac by Apple's built-in speech recognition.
+- **Where it goes:** the transcript and notes are kept by the person who posted the note, like notes they'd type themselves. Audio is kept on their Mac for a few days (7 by default) and then deleted. The text is sent to Claude to write the summary, and to Google Drive if they've turned that on.
+- **If you'd rather not:** say so in the meeting or message them, and they can stop it or leave you out of their notes.
 
 ## Install
 
@@ -49,7 +60,7 @@ The app updates the checkout it was built from.
 | **You** | Your microphone, recorded on its own track, is always you. |
 | **Everyone else** | Zoom's audio, captured on a second track with ScreenCaptureKit. |
 | **Names** | Twice a second, the tool reads Zoom's meeting window through macOS Accessibility, which gives each video tile's name, mute state and exact position. One small capture of the Zoom window then checks the pixels along each tile's edge for **Zoom's green active-speaker border**. If no tile has a green edge, one big tile among small ones is taken as the speaker. Plain pixel checks take about 50 ms, with no OCR or AI, and nothing is saved. Zoom 7.2.5 doesn't name the speaker in its accessibility tree, so the green edge is what works: tested in Speaker, Gallery, Dynamic gallery and Multi-speaker views. |
-| **Text** | Apple's on-device SpeechAnalyzer transcribes both tracks live, with word-level timestamps. Each word from Zoom's track gets whoever Zoom marked as talking at that moment. |
+| **Text** | Apple's on-device SpeechAnalyzer transcribes both tracks live, with word-level timestamps. Each word from Zoom's track gets whoever Zoom marked as talking at that moment. Words still being spoken show in grey about once a second, and settle into the transcript a few seconds later. |
 | **Chat, joins, leaves** | Zoom's chat panel is read through Accessibility, so it has to be open (the app opens it). Joins come from new names. Someone only counts as gone after 15 s unseen *and* once Zoom's participant count has dropped, so changing views doesn't look like people leaving. |
 | **Notes** | After the call, the transcript goes to Claude through the Claude Code CLI (`claude -p`), using your existing Claude sign-in. Claude gets no tools, no MCP servers and no project files. It writes `summary.md` with a summary, decisions, action items, open questions and notes by topic. |
 
@@ -98,6 +109,16 @@ Muriflora is a regular Mac app: it shows in the Dock and ⌘Tab, can be kept in 
 
 **Recording stops by itself** when the Zoom meeting window closes, and the transcript and notes are written.
 
+**Pause** (sidebar, menu-bar icon, or File → Pause Transcribing, ⇧⌘P) stops listening until you resume: nothing said meanwhile is recorded or transcribed, and chat posted meanwhile isn't kept. The transcript marks where it paused and resumed. **Stop** while the Zoom meeting is still going asks first: *Keep Transcribing*, *Pause Instead* or *Stop Anyway*.
+
+**Telling people.** When recording starts, Muriflora can post a note in the Zoom chat: *"Transcription by Muriflora"*, with "Muriflora" linked to [a short page](https://fredbrown-fv.github.io/muriflora/) for the people in your meeting (its source is in `site/`, published from the `gh-pages` branch). Settings → Telling people:
+- *Post a note unless it's already there* (the default): it looks back through the last 100 chat messages (you can change how many) for a message that mentions Muriflora, from you or anyone else, so a meeting with several people using Muriflora gets one note.
+- *Always post a note.*
+- *Remind me, and let me choose:* a banner asks you to **Post note in chat** or say **I'll tell them myself**. The same banner shows if a note couldn't be posted.
+- *Don't post anything or remind me.* Some places require everyone in a conversation to agree to it being recorded, including California, Florida, Illinois, Maryland, Massachusetts, Montana, New Hampshire, Pennsylvania and Washington, so only choose this if no one needs to be told.
+
+The note is posted by typing into Zoom's chat through Accessibility, so it goes to whoever Zoom's chat is set to send to (normally Everyone). Older messages are read by scrolling the chat panel up briefly. You can edit the note's text; the word Muriflora in it carries the link (if Zoom's link box can't be used, the address is written after the text). `muriflora-cli notice` posts it by hand, and `muriflora-cli notice --check` reports whether the chat already has one.
+
 **The window** is an HTML page in a WebView (`App/web`). Drag it by its top edge. Color schemes: Day at the Beach (default), Sunset Boardwalk, Sea Glass, Wallflower Garden, Mushroom Grove and Fairy Glen, each with light and dark colors. Light or dark follows macOS unless you choose one in Settings or View → Appearance. The sidebar has the current recording, search (titles, names, words) with Today/Week/Month/All, and every meeting grouped by day.
 
 Each meeting has *Transcript* (default), *Transcript + chat*, *Chat* and *Notes* tabs. Joins and leaves show as grey lines. To fix things:
@@ -107,7 +128,7 @@ Each meeting has *Transcript* (default), *Transcript + chat*, *Chat* and *Notes*
 
 Fixes are saved apart from the recording, in `edits.json`, so editing during a live meeting is safe. `transcript.md` and the Google Doc are rewritten with them.
 
-**Settings** also cover how long to keep audio (default 7 days) and transcripts (default 1 year; old files go to the Trash), opening Zoom's chat panel, open at login, and Google Drive.
+**Settings** are grouped (General, Meetings & alerts, Telling people, Appearance, Storage & Drive, Claude) with a search box. They also cover how long to keep audio (default 7 days) and transcripts (default 1 year; old files go to the Trash), opening Zoom's chat panel, open at login, and Google Drive.
 
 **If the app or recorder dies mid-meeting**, it resumes the recording into the same meeting (a new audio segment; the transcript notes "Recording resumed after an interruption"). It waits 5, 20, then 60 s between tries and gives up after 3 failures, or 2 that die within a minute, and then writes the transcript from the audio it has. If the app itself crashes 3 times in 10 minutes it starts in safe mode and won't start or resume recordings by itself.
 
@@ -115,7 +136,7 @@ Fixes are saved apart from the recording, in `edits.json`, so editing during a l
 
 **Permissions** survive rebuilds because `make-app.sh` signs with the local certificate "Muriflora Local Signing". To reset just this app's permissions: `tccutil reset All local.muriflora.app`. The certificate is made once with `openssl` and imported into the login keychain; without it, `make-app.sh` signs ad hoc.
 
-**Menus:** File (start/stop ⌘R/⌘., find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme), Go (⌘[ and ⌘] for newer and older meetings), and Help.
+**Menus:** File (start/stop ⌘R/⌘., pause ⇧⌘P, find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme), Go (⌘[ and ⌘] for newer and older meetings), and Help.
 
 **About** (Muriflora menu, menu-bar icon, or the sidebar footer) shows the version and build, explains the name, and checks for updates. Updates come from the GitHub releases of the repo the app was built from (`make-app.sh` reads it from the git remote); with no remote, the check says so. It checks once a day and shows "Update to…" in the menus when there is one.
 
@@ -178,6 +199,12 @@ Add `--no-summary` to skip the notes. Set `MURIFLORA_CLAUDE_MODEL` to choose the
 - Zoom updates may change how its window is laid out. If names stop appearing, use `probe --raw` to see what changed.
 - Only chat that comes in while the panel is open is captured (Zoom only builds the rows on screen). Threaded replies aren't captured.
 - The app is signed with a certificate made on your own Mac, so each person builds it themselves; there's no download.
+
+## Feedback
+
+In the app: **Help → Report a Problem or Idea…** (also in the menu-bar icon and on the About page). Write what happened and choose whether to include diagnostics: versions, permissions, settings and the last recording's status messages, never what anyone said or typed, meeting names or people. You can see exactly what's included before sending. It opens a [Google Form](https://docs.google.com/forms/d/e/1FAIpQLSdemEUfFIbUM8unOoLFEn0MBQeG9Ze-P3IFAl0avFOwX5FeUw/viewform) filled in with it; sign in to Google, check it, and submit. Only the maintainer sees responses. `Muriflora.app/Contents/MacOS/Muriflora --print-diagnostics` prints the same diagnostics.
+
+You can also open a GitHub issue, but issues are public.
 
 ## License
 

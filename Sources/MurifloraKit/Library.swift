@@ -20,6 +20,33 @@ public struct Settings: Codable, Equatable, Sendable {
     public var driveFolderID: String?
     public var driveFolderIDFor: String?
 
+    /// Telling people in the meeting that it's being transcribed (a note in Zoom's chat).
+    public enum NoticeMode: String, Codable, CaseIterable, Sendable {
+        /// Post the note unless it's already in the chat (from you or anyone else using Muriflora).
+        case ifMissing
+        /// Post the note every time transcription starts.
+        case always
+        /// Don't post by yourself: remind me, with a button to post it.
+        case ask
+        /// No note and no reminder.
+        case off
+    }
+    public var noticeMode: NoticeMode = .ifMissing
+    /// How many recent chat messages to look through for an earlier note.
+    public var noticeLookback: Int = 100
+    /// The note. The word "Muriflora" in it links to a short page about Muriflora (added at the end if missing).
+    public var noticeText: String = Settings.defaultNoticeText
+    public static let defaultNoticeText = "Transcription by Muriflora"
+    public static let noticeLink = "https://fredbrown-fv.github.io/muriflora/?from=zoom"
+    /// The chat message's text.
+    public var noticeMessage: String {
+        let t = noticeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return Settings.defaultNoticeText }
+        return t.range(of: "Muriflora", options: .caseInsensitive) == nil ? t + " · Muriflora" : t
+    }
+    /// The same message with the link written out, where a linked word isn't possible.
+    public var noticePlain: String { noticeMessage + " " + Settings.noticeLink }
+
     public init() {}
 
     public static func load() -> Settings {
@@ -46,6 +73,10 @@ public struct Settings: Codable, Equatable, Sendable {
         googleClientID = (try? c.decode(String.self, forKey: .googleClientID)) ?? d.googleClientID
         driveFolderID = try? c.decode(String.self, forKey: .driveFolderID)
         driveFolderIDFor = try? c.decode(String.self, forKey: .driveFolderIDFor)
+        noticeMode = (try? c.decode(NoticeMode.self, forKey: .noticeMode)) ?? d.noticeMode
+        noticeLookback = (try? c.decode(Int.self, forKey: .noticeLookback)) ?? d.noticeLookback
+        noticeText = (try? c.decode(String.self, forKey: .noticeText)) ?? d.noticeText
+        if noticeText == "📝 Muriflora is transcribing this meeting for my notes." { noticeText = d.noticeText }   // the 0.4 note
     }
 }
 

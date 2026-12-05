@@ -4,6 +4,15 @@ import CoreGraphics
 import Foundation
 import MurifloraKit
 
+/// A flag shared between threads.
+final class Atomic<T>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: T) { lock.lock(); value = v; lock.unlock() }
+}
+
 let usage = """
 Muriflora: local Zoom transcripts with real speaker names.
 
@@ -22,6 +31,8 @@ usage: muriflora-cli <command> [options]
                             Resume an interrupted recording into the same meeting
   finish SESSION_DIR        Write transcript.md and notes from a session's live log
   summarize SESSION_DIR     Re-write summary.md from a session's transcript (with your edits)
+  notice [--check]          Post the "this meeting is being transcribed" note in Zoom's chat now
+                            (--check: only report whether the chat already has one)
   mcp                       Read-only MCP server (stdio) so Claude can list, search and read your meetings
 
 Notes use the Claude Code CLI (`claude -p`) and your existing Claude sign-in.
@@ -192,14 +203,17 @@ func record() async {
     RecordingState.write(dir, segment: segment)
 
     // live transcription: both tracks are transcribed while they record
-    let lines = LiveLines(log: log)
+    let lines = LiveLines(log: log, liveURL: dir.appendingPathComponent("live.json"))
+    lines.clearLive()
     lines.onLine = { print("» \($0)") }
     let recorder = Recorder(dir: dir, segment: segment)
     var live: [LiveTranscriber] = []
     do {
         let shift: ([Word]) -> [Word] = { $0.map { Word(text: $0.text, start: $0.start + offset, end: $0.end + offset) } }
-        let me = try await LiveTranscriber.start(track: "me") { lines.words(shift($0), track: "me") }
-        let them = try await LiveTranscriber.start(track: "them") { lines.words(shift($0), track: "them") }
+        let me = try await LiveTranscriber.start(track: "me", onWords: { lines.words(shift($0), track: "me") },
+                                                 onPartial: { lines.partial(shift($0), track: "me") })
+        let them = try await LiveTranscriber.start(track: "them", onWords: { lines.words(shift($0), track: "them") },
+                                                   onPartial: { lines.partial(shift($0), track: "them") })
         recorder.me.onBuffer = { me.feed($0) }
         recorder.them.onBuffer = { them.feed($0) }
         live = [me, them]
@@ -215,6 +229,37 @@ func record() async {
     print("● Recording to \(dir.path)")
     print("  Ctrl-C to stop and transcribe.\n")
     var tick = 0
+    // pause / resume: the app sends SIGUSR1 / SIGUSR2. While paused the audio is written as silence (so times stay
+    // right), nothing is transcribed, and chat isn't kept.
+    let paused = Atomic(false)
+    let now = { hostNow() - recorder.sessionStart + offset }
+    func setPaused(_ p: Bool) {
+        guard paused.get() != p else { return }
+        paused.set(p)
+        recorder.setPaused(p)
+        lines.clearLive()
+        let t = now()
+        log.append(Entry(id: "meta-\(p ? "pause" : "unpause")-\(Int(t * 1000))", kind: .meta, t: t, text: p ? "paused" : "unpaused"))
+        RecordingState.write(dir, segment: segment, paused: p)
+        print(p ? "⏸ Paused" : "▶ Resumed")
+    }
+    for (sig, p) in [(SIGUSR1, true), (SIGUSR2, false)] {
+        signal(sig, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        src.setEventHandler { setPaused(p) }
+        src.resume()
+        signalSources.append(src)
+    }
+    // tell people in the meeting (once per meeting, not when resuming), a few seconds in, off the poll thread
+    let noticeBusy = Atomic(false)
+    if resuming == nil {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            noticeBusy.set(true)
+            let result = chat.runNotice(Settings.load())
+            noticeBusy.set(false)
+            print(result.line)
+        }
+    }
     // times count from the meeting's start (a resumed recording starts `offset` seconds in)
     let poll = startSpeakerPoll(sessionStart: recorder.sessionStart - offset) { entry, changed in
         if let data = try? encoder.encode(entry) {
@@ -223,6 +268,7 @@ func record() async {
         }
         lines.addTimeline(entry)
         lines.flushMine()
+        if !paused.get() { lines.writeLive() }
         if changed { print(String(format: "[%7.1fs] ", entry.t) + describe(entry.reading)) }
         tick += 1
         if tick == 30, recorder.me.seconds == 0 {
@@ -238,10 +284,11 @@ func record() async {
             print("◦ \(ev.who) \(ev.kind == "join" ? (ev.initial ? "in call" : "joined") : "left")")
         }
         // chat, about once a second; messages already there when recording began go at the top
-        if tick % 2 == 0, let visible = chat.visibleMessages() {
+        if tick % 2 == 0, !noticeBusy.get(), let visible = chat.visibleMessages() {
             let fresh = chatTracker.newMessages(in: visible)
             let t = tick <= 2 && resuming == nil ? 0 : entry.t
-            for (i, m) in fresh.enumerated() {
+            // while paused: seen (so not kept later either), not kept
+            for (i, m) in fresh.enumerated() where !paused.get() {
                 log.append(Entry(id: "c-\(Int(entry.t * 1000))-\(i)", kind: .chat, t: t, who: m.sender, text: m.text, clock: m.clock))
                 print("💬 \(m.sender): \(m.text)")
             }
@@ -256,6 +303,7 @@ func record() async {
     await waitForCtrlC()
     autoStop?.cancel()
     poll.cancel()
+    lines.clearLive()
     try? await Task.sleep(for: .milliseconds(700))
     await recorder.stop()
     try? timelineFile.close()
@@ -304,8 +352,9 @@ func watchForMeetingEnd() -> Thread {
 
 /// recording.json marks a meeting whose recorder is running (pid) or died before finishing (pid gone).
 enum RecordingState {
-    static func write(_ dir: URL, segment: Int) {
-        let info: [String: Any] = ["pid": Int(getpid()), "segment": segment, "started": ISO8601DateFormatter().string(from: Date())]
+    static func write(_ dir: URL, segment: Int, paused: Bool = false) {
+        var info: [String: Any] = ["pid": Int(getpid()), "segment": segment, "started": ISO8601DateFormatter().string(from: Date())]
+        if paused { info["paused"] = true }
         if let d = try? JSONSerialization.data(withJSONObject: info) { try? d.write(to: dir.appendingPathComponent("recording.json")) }
     }
     static func clear(_ dir: URL) { try? FileManager.default.removeItem(at: dir.appendingPathComponent("recording.json")) }
@@ -427,6 +476,30 @@ func selfTest() {
     let viewSwitch = pt.update(names: ["A"], count: 3, at: 30)
     let left = pt.update(names: ["A", "B"], count: 2, at: 60)
     expect(viewSwitch.isEmpty && left.map(\.who) == ["C"], "leave needs Zoom's count to drop: \(left.map(\.who))")
+    // paragraphs: one speaker's results join until a pause, a long run, or someone else talks
+    do {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mf-para-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let log = try! EventLog(url: dir.appendingPathComponent("events.jsonl"))
+        let lines = LiveLines(log: log, liveURL: dir.appendingPathComponent("live.json"))
+    lines.clearLive()
+        func say(_ text: String, _ start: Double, _ end: Double) {
+            let ws = text.split(separator: " ").enumerated().map { i, w in
+                let step = (end - start) / Double(text.split(separator: " ").count)
+                return Word(text: (i == 0 ? "" : " ") + w, start: start + Double(i) * step, end: start + Double(i + 1) * step)
+            }
+            lines.words(ws, track: "them")
+        }
+        say("So the plan is", 0, 1.5); say("we ship on Friday.", 1.8, 3); say("Then we test.", 3.5, 5)   // one paragraph
+        say("After a pause.", 9, 10)                                                                   // pause: new
+        for i in 0..<12 { say("Point number \(i) is here.", 10.5 + Double(i) * 2.5, 12.5 + Double(i) * 2.5) } // long: splits
+        log.close()
+        let speech = Session(dir: dir).entries.filter { $0.kind == .speech }
+        expect(speech.first?.text == "So the plan is we ship on Friday. Then we test.", "back-to-back results join: \(speech.first?.text ?? "-")")
+        expect(speech.count >= 3 && speech.count <= 4, "pause and length break paragraphs: \(speech.map { Int($0.t) })")
+        expect(speech.allSatisfy { ($0.end ?? $0.t) - $0.t < Paragraphs.hard + 3 }, "no paragraph runs far past the limit")
+        try? FileManager.default.removeItem(at: dir)
+    }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)
 }
@@ -473,22 +546,27 @@ case "chat": // debug: what the chat reader sees right now (reads only)
     print("title: \(c.meetingTitle() ?? "-")   participants: \(c.participantCount().map(String.init) ?? "-")")
     if let m = c.visibleMessages() { print("\(m.count) messages on screen; last 3:"); m.suffix(3).forEach { print("  [\($0.clock)] \($0.sender): \($0.text.prefix(60))") } }
     else { print("chat panel not open") }
+case "chatpost": // debug: post TEXT in Zoom's chat (for testing; Zoom's chat must be open)
+    print(ZoomChat().post(args.dropFirst().joined(separator: " ")) ? "posted" : "failed")
 case "livetest": // debug: stream an audio file through live transcription in 100 ms chunks
     let file = try! AVAudioFile(forReading: URL(fileURLWithPath: args[1]))
     let seconds = Double(option("--seconds") ?? "60") ?? 60
     let t0 = Date()
     nonisolated(unsafe) var n = 0
-    let live = try! await LiveTranscriber.start(track: "me") { ws in
+    let live = try! await LiveTranscriber.start(track: "me", onWords: { ws in
         n += ws.count
         print(String(format: "+%.1fs wall: %.1f–%.1f ", Date().timeIntervalSince(t0), ws.first!.start, ws.last!.end) + ws.map(\.text).joined())
-    }
+    }, onPartial: { ws in
+        guard let f = ws.first else { return }
+        print(String(format: "  ~ +%.1fs wall: from %.1f ", Date().timeIntervalSince(t0), f.start) + ws.map(\.text).joined())
+    })
     let chunk = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
     while Double(file.framePosition) / file.processingFormat.sampleRate < seconds {
         let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk)!
         try? file.read(into: b, frameCount: chunk)
         if b.frameLength == 0 { break }
         live.feed(b)
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(flag("--realtime") ? 100 : 20))
     }
     await live.finish()
     print("words: \(n)")
@@ -497,6 +575,18 @@ case "words": // debug: word timings of an audio file, one per line
 case "border": await borderTest()
 case "watch": await watch()
 case "record": await record()
+case "notice": // post the note in Zoom's chat now (--check: only say what the settings would do, without posting)
+    let chat = ZoomChat()
+    var s = Settings.load()
+    if CommandLine.arguments.contains("--check") {
+        chat.openChatPanel()
+        let recent = chat.recentMessages(limit: s.noticeLookback)
+        let earlier = recent.last(where: ZoomChat.isNotice)
+        print("read \(recent.count) messages; " + (earlier.map { "note already there, from \($0.sender)" } ?? "no note yet"))
+    } else {
+        s.noticeMode = .always
+        print(chat.runNotice(s).line)
+    }
 case "transcribe":
     guard args.count > 1 else { fail("usage: muriflora-cli transcribe SESSION_DIR") }
     await transcribe(URL(fileURLWithPath: args[1]))

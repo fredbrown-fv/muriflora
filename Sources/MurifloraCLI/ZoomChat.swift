@@ -16,14 +16,14 @@ final class ZoomChat {
 
     let reader = ZoomReader()
 
-    private func attr(_ e: AXUIElement, _ n: String) -> AnyObject? {
+    func attr(_ e: AXUIElement, _ n: String) -> AnyObject? {
         var v: AnyObject?
         return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil
     }
-    private func str(_ e: AXUIElement, _ n: String) -> String? { attr(e, n) as? String }
-    private func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
+    func str(_ e: AXUIElement, _ n: String) -> String? { attr(e, n) as? String }
+    func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
 
-    private func find(_ e: AXUIElement, depth: Int = 0, budget: inout Int, _ pred: (AXUIElement) -> Bool) -> AXUIElement? {
+    func find(_ e: AXUIElement, depth: Int = 0, budget: inout Int, _ pred: (AXUIElement) -> Bool) -> AXUIElement? {
         budget -= 1
         guard budget > 0 else { return nil }
         if pred(e) { return e }
@@ -32,7 +32,7 @@ final class ZoomChat {
         return nil
     }
 
-    private var window: AXUIElement? {
+    var window: AXUIElement? {
         reader.meetingWindows().first { (str($0, kAXTitleAttribute))?.hasPrefix("Zoom Meeting") == true }
             ?? reader.meetingWindows().first
     }
@@ -68,7 +68,8 @@ final class ZoomChat {
     }
 
     /// Messages currently on screen in the chat panel, oldest first; nil when the panel isn't open.
-    func visibleMessages() -> [Message]? {
+    /// A follow-on message whose sender has scrolled off the top is left out, unless `anySender` (then its sender is "").
+    func visibleMessages(anySender: Bool = false) -> [Message]? {
         guard let w = window else { return nil }
         var budget = 1500
         guard let table = find(w, budget: &budget, {
@@ -80,22 +81,42 @@ final class ZoomChat {
             for cell in kids(row) {
                 let id = str(cell, "AXIdentifier") ?? ""
                 guard id.hasPrefix("ZM"), id.hasSuffix("MessageCellView") else { continue }
+                // In order: [profile button] [sender] [time] [text] [link preview]. The sender and time are left out
+                // of a follow-on message from the same person. Whatever comes before the time is the sender.
                 var sender: String?, clock: String?, text: String?
-                for part in kids(cell) {
+                let parts = kids(cell)
+                let timeAt = parts.firstIndex { str($0, kAXRoleAttribute) == "AXStaticText" }
+                for (i, part) in parts.enumerated() {
                     let role = str(part, kAXRoleAttribute) ?? ""
-                    let inner = kids(part)
-                    if role == "AXStaticText" { clock = str(part, kAXValueAttribute) }
-                    else if inner.contains(where: { str($0, kAXRoleAttribute) == "AXLink" }) { sender = str(part, kAXValueAttribute) }
-                    else if inner.contains(where: { str($0, kAXRoleAttribute) == "AXTextArea" }) {
-                        text = str(part, kAXValueAttribute) ?? str(part, kAXDescriptionAttribute)
-                    } else if id.contains("Giphy"), role == "AXUnknown", sender != nil, text == nil {
-                        text = "[GIF]"
+                    guard role != "AXButton" else { continue }
+                    var value = str(part, kAXValueAttribute) ?? str(part, kAXDescriptionAttribute)
+                    // a link's preview card: its text is in the description ("Title Description/n")
+                    if value == "\u{FFFC}", let d = str(part, kAXDescriptionAttribute) {
+                        value = d.replacingOccurrences(of: "/n", with: "").trimmingCharacters(in: .whitespaces)
                     }
+                    if role == "AXStaticText" { clock = value; continue }
+                    guard role == "AXUnknown", let v = value, v != "\u{FFFC}", !v.isEmpty else { continue }
+                    if let t = timeAt, i < t { sender = sender ?? v }
+                    else if text == nil { text = v }
+                }
+                // Zoom also sums the row up in its description: "Sender, text, 3:14 PM" ("text, " for a follow-on).
+                // That's the most reliable reading when the parts come in a different order (your own linked message).
+                if let d = str(cell, kAXDescriptionAttribute), !d.isEmpty {
+                    var rest = d
+                    if let r = rest.range(of: #", (\d{1,2}:\d{2}([ \x{202F}\x{00A0}]?[AP]M)?)?$"#, options: .regularExpression) {
+                        let tail = rest[r].dropFirst(2)
+                        if !tail.isEmpty { clock = String(tail) }
+                        rest = String(rest[..<r.lowerBound])
+                    }
+                    if timeAt != nil, let comma = rest.range(of: ", ") {
+                        sender = String(rest[..<comma.lowerBound]); rest = String(rest[comma.upperBound...])
+                    }
+                    if !rest.isEmpty { text = rest }
                 }
                 if id.contains("Giphy") { text = "[GIF]" }
                 let s = sender ?? lastSender, c = clock ?? lastClock
                 lastSender = s; lastClock = c
-                guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !s.isEmpty else { continue }
+                guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, anySender || !s.isEmpty else { continue }
                 out.append(Message(sender: s, text: t, clock: c))
             }
         }

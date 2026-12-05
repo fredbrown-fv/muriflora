@@ -23,8 +23,10 @@ final class LiveTranscriber: @unchecked Sendable {
         (input, cont) = AsyncStream<AnalyzerInput>.makeStream()
     }
 
-    static func start(track: String, onWords: @escaping @Sendable ([Word]) -> Void) async throws -> LiveTranscriber {
-        let module = Transcriber.makeModule()
+    /// onWords gets finished words; onPartial the words still being spoken (empty when they've been finished).
+    static func start(track: String, onWords: @escaping @Sendable ([Word]) -> Void,
+                      onPartial: @escaping @Sendable ([Word]) -> Void = { _ in }) async throws -> LiveTranscriber {
+        let module = Transcriber.makeModule(live: true)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw MurifloraError("No audio format for the speech model.")
         }
@@ -38,7 +40,14 @@ final class LiveTranscriber: @unchecked Sendable {
                     guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
                     words.append(Word(text: text, start: range.start.seconds, end: range.end.seconds))
                 }
-                if !words.isEmpty { onWords(words) }
+                if result.isFinal {
+                    onPartial([])
+                    if !words.isEmpty { onWords(words) }
+                } else if words.isEmpty {
+                    // a guess without word times yet: the whole result's span
+                    let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+                    onPartial(text.isEmpty ? [] : [Word(text: text, start: result.range.start.seconds, end: result.range.end.seconds)])
+                } else { onPartial(words) }
             }
         }
         try await live.analyzer.start(inputSequence: live.input)
@@ -101,7 +110,60 @@ final class LiveLines: @unchecked Sendable {
     private var timeline: [TimelineEntry] = []
     var onLine: ((String) -> Void)?
 
-    init(log: EventLog) { self.log = log }
+    /// live.json beside the log: the words still being spoken, for the app to show before they're final.
+    private let liveURL: URL?
+    private var partials: [String: (words: [Word], at: Date)] = [:]
+    private var lastLiveWrite = Date.distantPast
+    private var liveWritten = false
+
+    init(log: EventLog, liveURL: URL? = nil) { self.log = log; self.liveURL = liveURL }
+
+    /// The words a track is still hearing (empty once they're final).
+    func partial(_ words: [Word], track: String) {
+        lock.lock()
+        // silence can come back as a lone "." that never settles: only words count
+        let real = words.contains { $0.text.contains { $0.isLetter || $0.isNumber } }
+        partials[track] = real ? (words, Date()) : nil
+        let due = Date().timeIntervalSince(lastLiveWrite) > 0.2
+        lock.unlock()
+        if due { writeLive() }
+    }
+
+    /// Writes live.json: one line per track with what's being said now. Your mic shows words still waiting for the
+    /// echo check too, but not while Zoom's track is hearing someone (then it's likely their echo).
+    func writeLive() {
+        guard let liveURL else { return }
+        lock.lock()
+        lastLiveWrite = Date()
+        // a guess the engine stopped updating without finishing it is stale
+        partials = partials.filter { Date().timeIntervalSince($0.value.at) < 8 }
+        let merger = Merger(timeline: timeline)
+        var out: [[String: Any]] = []
+        func join(_ w: [Word]) -> String { w.map(\.text).joined().trimmingCharacters(in: .whitespaces) }
+        if let p = partials["them"], let first = p.words.first {
+            out.append(["track": "them", "who": merger.speaker(at: first.start), "t": first.start, "text": join(p.words)])
+        }
+        let zoomBusy = partials["them"].map { Date().timeIntervalSince($0.at) < 1.5 } ?? false
+        if !zoomBusy {
+            let waiting = Merger.dropEcho(me: pendingMe.flatMap(\.words), them: themWords)
+            let hearing = partials["me"]?.words ?? []
+            if let first = (waiting + hearing).first {
+                let text = [join(waiting), join(hearing)].filter { !$0.isEmpty }.joined(separator: " ")
+                out.append(["track": "me", "who": merger.myName, "t": first.start, "text": text])
+            }
+        }
+        let wrote = liveWritten
+        liveWritten = !out.isEmpty
+        lock.unlock()
+        guard !out.isEmpty || wrote else { return }
+        if let d = try? JSONSerialization.data(withJSONObject: ["lines": out]) { try? d.write(to: liveURL, options: .atomic) }
+    }
+
+    /// Nothing is being said (paused or stopped): clears live.json.
+    func clearLive() {
+        lock.lock(); partials = [:]; liveWritten = false; lock.unlock()
+        if let liveURL { try? FileManager.default.removeItem(at: liveURL) }
+    }
 
     func addTimeline(_ e: TimelineEntry) { lock.lock(); timeline.append(e); lock.unlock() }
 
@@ -134,10 +196,25 @@ final class LiveLines: @unchecked Sendable {
         }
     }
 
+    /// Each person's paragraph still being written. A new line from them carries it on (rewritten under the same id,
+    /// so the log keeps the latest) until Paragraphs says to break, or someone else talks.
+    private var openIDs: [String: String] = [:]
+    private var openLines: [String: Line] = [:]
+
     private func emit(_ lines: [Line], track: String) {
         for l in lines where !l.text.isEmpty {
-            log.append(Entry(id: "s-\(track)-\(Int(l.start * 1000))", kind: .speech, t: l.start, end: l.end,
-                             who: l.speaker, text: l.text))
+            lock.lock()
+            // someone else talking closes their open paragraph, unless this line is from before it began
+            for (who, o) in openLines where who != l.speaker && l.end > o.start { openLines[who] = nil; openIDs[who] = nil }
+            var para = l, id = "s-\(track)-\(Int(l.start * 1000))"
+            if let o = openLines[l.speaker], let oid = openIDs[l.speaker],
+               Paragraphs.continues(text: o.text, from: o.start, to: o.end, start: l.start, end: l.end) {
+                para = Line(speaker: l.speaker, start: o.start, text: o.text + " " + l.text, end: max(o.end, l.end))
+                id = oid
+            }
+            openLines[l.speaker] = para; openIDs[l.speaker] = id
+            lock.unlock()
+            log.append(Entry(id: id, kind: .speech, t: para.start, end: para.end, who: para.speaker, text: para.text))
             onLine?("\(l.speaker): \(l.text)")
         }
     }

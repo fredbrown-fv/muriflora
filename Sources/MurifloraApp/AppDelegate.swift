@@ -16,6 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func leaveSafeMode() { safeMode = false }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // `Muriflora --print-diagnostics`: what Report a Problem would include, for checking or for support
+        if CommandLine.arguments.contains("--print-diagnostics") {
+            core.reloadIndex()
+            print(Feedback.diagnostics(core: core)); exit(0)
+        }
         // one copy only (login, the Dock and the crash-restart agent can all start it)
         let mine = ProcessInfo.processInfo.processIdentifier
         if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -53,6 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.menuProvider = { [unowned self] in self.menu() }
 
         core.onChange = { [weak self] in self?.refresh() }
+        // the chat note needs an answer: bring the window up without taking the keyboard from Zoom
+        core.onNoticeNeeded = { [weak self] in
+            guard let self else { return }
+            NSApp.setActivationPolicy(.regular)
+            window.orderFrontRegardless()
+        }
         Updates.shared.onChange = { [weak self] in self?.refresh() }
         NSApp.mainMenu = buildMainMenu()
         core.reloadIndex()
@@ -141,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         switch n.state {
         case .recording:
+            if core.paused { status.update(title: [.text("Paused")], detail: "Transcription paused", level: .idle); break }
             status.update(title: clock(), detail: core.talking.isEmpty ? "Recording" : "Recording · \(core.talking) is talking", level: .idle)
         case .asking:
             status.update(title: "Rec?", detail: "A Zoom meeting is on and isn't being recorded. Click for options.", level: .attention)
@@ -159,9 +171,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let b = MenuBuilder()
         let n = core.nudge
         if core.isRecording {
-            b.label(core.talking.isEmpty ? "Recording" : "Recording · \(core.talking) talking", symbol: "record.circle.fill")
+            if core.paused {
+                b.label("Paused: nothing is being transcribed", symbol: "pause.circle.fill")
+            } else {
+                b.label(core.talking.isEmpty ? "Recording" : "Recording · \(core.talking) talking", symbol: "record.circle.fill")
+            }
             b.action("Live transcript", symbol: "text.bubble") { [unowned self] in showWindow(); if let d = core.sessionDir { web.open(d.lastPathComponent) } }
-            b.action("Stop and write transcript", symbol: "stop.circle") { [unowned self] in core.stop() }
+            if core.paused {
+                b.action("Resume transcribing", symbol: "play.circle") { [unowned self] in core.resume() }
+            } else {
+                b.action("Pause", symbol: "pause.circle") { [unowned self] in core.pause() }
+            }
+            b.action("Stop and write transcript", symbol: "stop.circle") { [unowned self] in core.requestStop() }
+            if core.notice != .posted && core.notice != .posting {
+                b.action(core.notice.alreadyText ?? "Tell people: post a note in Zoom's chat", symbol: "text.bubble.badge.clock") { [unowned self] in core.postNotice() }
+            }
         } else if core.phase == .finishing {
             b.label("Writing the transcript…", symbol: "ellipsis.circle")
             if let s = core.stopStarted, Date().timeIntervalSince(s) > 90 {
@@ -202,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
         }
+        b.action("Report a Problem or Idea…", symbol: "exclamationmark.bubble") { [unowned self] in showPage("feedback") }
         b.action("About Muriflora", symbol: "info.circle") { [unowned self] in showPage("about") }
         b.action("Quit Muriflora", key: "q") { NSApp.terminate(nil) }
         return b.menu

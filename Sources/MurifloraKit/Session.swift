@@ -117,6 +117,16 @@ public struct Session: Sendable {
 
     // MARK: derived
 
+    /// The line a recording event shows in the transcript, or nil for one that shows nothing.
+    public static func metaNote(_ e: Entry) -> String? {
+        switch e.text {
+        case "resumed": return "Recording resumed after an interruption"
+        case "paused": return "Transcription paused"
+        case "unpaused": return "Transcription resumed"
+        default: return nil
+        }
+    }
+
     public var meta: Entry? { entries.last { $0.kind == .meta && $0.start != nil } }
     public var zoomTitle: String? { entries.last { $0.kind == .meta && $0.title != nil }?.title }
 
@@ -138,7 +148,7 @@ public struct Session: Sendable {
     /// Entries with your edits applied; deleted ones dropped unless asked for.
     public func visible(_ view: TranscriptView, includeDeleted: Bool = false) -> [Entry] {
         entries.compactMap { e in
-            guard view.shows(e.kind), e.kind != .meta || e.text == "resumed" else { return nil }
+            guard view.shows(e.kind), e.kind != .meta || Session.metaNote(e) != nil else { return nil }
             var e = e
             if let ed = edits.entries[e.id] {
                 if ed.deleted == true && !includeDeleted { return nil }
@@ -176,7 +186,7 @@ public struct Session: Sendable {
             out += "_\(f.string(from: startDate)) · \(Int(duration / 60)) min_\n\n"
         }
         // consecutive speech from one person within a few seconds reads as one paragraph
-        var lastWho: String?, lastEnd = -Double.infinity
+        var lastWho: String?, lastEnd = -Double.infinity, paraText = "", paraStart = 0.0
         // everyone already there when recording started: one line
         let atStart = visible(view).filter { $0.kind == .join && $0.text == "in call at start" }
         if !atStart.isEmpty {
@@ -186,11 +196,14 @@ public struct Session: Sendable {
             switch e.kind {
             case .speech:
                 let text = e.text ?? ""
-                if e.who == lastWho, e.t - lastEnd < 3, out.hasSuffix("\n\n") {
+                if e.who == lastWho, out.hasSuffix("\n\n"),
+                   Paragraphs.continues(text: paraText, from: paraStart, to: lastEnd, start: e.t, end: e.end ?? e.t) {
                     out.removeLast(2)
                     out += " \(text)\n\n"
+                    paraText += " " + text
                 } else {
                     out += "**[\(Session.stamp(e.t))] \(e.who ?? "Unknown speaker"):** \(text)\n\n"
+                    paraText = text; paraStart = e.t
                 }
                 lastWho = e.who; lastEnd = e.end ?? e.t
             case .chat:
@@ -204,7 +217,7 @@ public struct Session: Sendable {
             case .leave:
                 out += "_[\(Session.stamp(e.t))] \(e.who ?? "?") left_\n\n"; lastWho = nil
             case .meta:
-                if e.text == "resumed" { out += "_[\(Session.stamp(e.t))] Recording resumed after an interruption_\n\n"; lastWho = nil }
+                if let note = Session.metaNote(e) { out += "_[\(Session.stamp(e.t))] \(note)_\n\n"; lastWho = nil }
             }
         }
         return out
@@ -257,5 +270,27 @@ public extension JSONDecoder {
 public extension JSONEncoder {
     static var muriflora: JSONEncoder {
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return e
+    }
+}
+
+/// When one person's speech runs on into the same paragraph, and when it starts a new one (with its own time).
+/// Everything that writes or shows a transcript uses this, so lines read the same everywhere.
+public enum Paragraphs {
+    /// A pause this long (seconds) starts a new paragraph.
+    public static let pause = 2.0
+    /// After this long, or this many words, break at the end of the next sentence.
+    public static let soft = 20.0, softWords = 60
+    /// After this long, or this many words, break even mid-sentence.
+    public static let hard = 35.0, hardWords = 110
+
+    /// Whether speech starting at `start` (by the same person) carries on the paragraph so far.
+    public static func continues(text: String, from: Double, to: Double, start: Double, end: Double) -> Bool {
+        guard start - to < pause else { return false }
+        let words = text.split(whereSeparator: \.isWhitespace).count
+        let length = end - from
+        if length >= hard || words >= hardWords { return false }
+        let sentenceDone = text.last.map { ".?!".contains($0) } ?? false
+        if sentenceDone && (length >= soft || words >= softWords) { return false }
+        return true
     }
 }

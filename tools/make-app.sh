@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --quiet -Xswiftc -suppress-warnings   # errors still show
 APP=~/Applications/Muriflora.app
-VERSION=${MURIFLORA_VERSION:-0.4.1}   # override only to test updates
+VERSION=${MURIFLORA_VERSION:-0.5.0}   # override only to test updates
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "")
 [ -n "$(git status --porcelain 2>/dev/null)" ] && [ -n "$COMMIT" ] && COMMIT="$COMMIT+"

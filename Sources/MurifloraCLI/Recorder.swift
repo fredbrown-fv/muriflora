@@ -14,6 +14,9 @@ final class TrackWriter {
     private(set) var peak: Float = 0
     /// Every buffer written, silence included, in file order: feeds live transcription.
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// Paused: sound is written as silence, so time keeps running in the file but nothing is heard or transcribed.
+    /// Only touched on the recorder's audio queue.
+    var muted = false
 
     init(url: URL, sessionStart: Double) {
         self.url = url
@@ -30,6 +33,11 @@ final class TrackWriter {
         buffer.frameLength = AVAudioFrameCount(sb.numSamples)
         do {
             try sb.copyPCMData(fromRange: 0..<sb.numSamples, into: buffer.mutableAudioBufferList)
+            if muted {
+                for b in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+                    if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) }
+                }
+            }
             if file == nil {
                 file = try AVAudioFile(forWriting: url, settings: format.settings,
                                        commonFormat: format.commonFormat, interleaved: format.isInterleaved)
@@ -106,6 +114,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         try s.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue)
         try await s.startCapture()
         stream = s
+    }
+
+    /// Pause or resume both tracks.
+    func setPaused(_ paused: Bool) {
+        queue.async { [them, me] in them.muted = paused; me.muted = paused }
     }
 
     func stop() async {

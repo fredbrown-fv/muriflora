@@ -29,6 +29,31 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         view.setValue(false, forKey: "drawsBackground")
         let dir = Self.webDir
         view.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir)
+        let t = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.liveTick() } }
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    private var lastLiveStamp: Date?
+    private var lastReload = Date.distantPast
+
+    /// Several times a second while the open meeting is being recorded: the words being spoken now (live.json),
+    /// and new finished lines as soon as they're written.
+    private func liveTick() {
+        guard ready, openMeetingIsLive, let s = openSession else {
+            if lastLiveStamp != nil { lastLiveStamp = nil; send("partial", ["lines": []]) }
+            return
+        }
+        let url = s.dir.appendingPathComponent("live.json")
+        let stamp = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        if Date().timeIntervalSince(lastReload) > 0.6 {
+            let size = (try? FileManager.default.attributesOfItem(atPath: s.eventsURL.path)[.size] as? UInt64) ?? 0
+            if size != lastEventsSize { lastEventsSize = size; lastReload = Date(); reloadOpen() }
+        }
+        guard stamp != lastLiveStamp else { return }
+        lastLiveStamp = stamp ?? .distantPast
+        let lines = stamp == nil ? [] : (try? Data(contentsOf: url))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["lines"] ?? []
+        send("partial", ["lines": core.paused ? [] : lines])
     }
 
     static var cliPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/muriflora-cli").path }
@@ -72,6 +97,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let s = Settings.load()
         let state: [String: Any] = [
             "phase": core.phase.rawValue,
+            "paused": core.paused,
             "problem": core.problem ?? NSNull(),
             "warning": core.warning ?? NSNull(),
             "talking": core.talking,
@@ -82,6 +108,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "nudge": "\(n.state)",
             "slowStop": core.stopStarted.map { Date().timeIntervalSince($0) > 90 } ?? false,
             "driveStatus": core.driveStatus ?? NSNull(),
+            "notice": noticeState(),
             "permissions": ["accessibility": p.accessibility, "screen": p.screen, "microphone": p.microphone],
             "meetings": core.index.map { e -> [String: Any] in
                 ["id": e.id, "title": e.title, "start": Self.iso.string(from: e.start), "minutes": e.minutes,
@@ -91,6 +118,8 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "settings": [
                 "audioDays": s.audioDays, "transcriptDays": s.transcriptDays, "archiveDeletesDrive": s.archiveDeletesDrive,
                 "openChatPanel": s.openChatPanel, "driveEnabled": s.driveEnabled, "driveFolder": s.driveFolder,
+                "noticeMode": s.noticeMode.rawValue, "noticeLookback": s.noticeLookback, "noticeText": s.noticeText,
+                "noticeDefault": Settings.defaultNoticeText, "noticeLink": Settings.noticeLink,
                 "googleClientID": s.googleClientID, "hasSecret": Drive.shared.clientSecret != nil,
                 "driveConnected": Drive.shared.isConnected,
                 "startMode": Prefs.shared.startMode.rawValue, "soundDelay": Prefs.shared.soundDelay,
@@ -122,6 +151,19 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "message": claudeMessage ?? NSNull(),
         ]
         send("state", full)
+    }
+
+    private func noticeState() -> [String: Any] {
+        switch core.notice {
+        case .none: return ["state": "none"]
+        case .posting: return ["state": "posting"]
+        case .posted: return ["state": "posted"]
+        case .alreadyThere(let by): return ["state": "already", "detail": by]
+        case .ask(let why): return ["state": "ask", "detail": why]
+        case .failed(let why): return ["state": "failed", "detail": why]
+        case .toldThemMyself: return ["state": "self"]
+        case .off: return ["state": "off"]
+        }
     }
 
     /// Every 2 s: state, plus new lines of the open meeting if it's being recorded.
@@ -227,12 +269,20 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             pushState()
             if let id = openID { open(id) }
         case "start": core.start()
-        case "stop": core.stop()
+        case "stop": core.requestStop()
+        case "pause": core.pause()
+        case "resume": core.resume()
         case "forceStop": core.forceStop()
         case "decline": core.nudge.decline()
         case "dismissProblem": core.nudge.clearProblem(); core.problem = nil; LaunchGuard.leaveSafeMode()
             (NSApp.delegate as? AppDelegate)?.leaveSafeMode()
         case "open": open(str("id"))
+        case "noticePost": core.postNotice()
+        case "feedbackDiag": send("diagnostics", ["text": Feedback.diagnostics(core: core)])
+        case "feedbackOpen":
+            Feedback.open(kind: str("kind"), text: str("text"),
+                          diagnostics: (m["diag"] as? Bool ?? false) ? Feedback.diagnostics(core: core) : nil)
+        case "noticeSelf": core.toldThemMyself()
         case "edit":
             let id = str("id"), text = str("text")
             let original = openSession?.entries.first { $0.id == id }?.text
@@ -315,6 +365,9 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["driveEnabled"] as? Bool { s.driveEnabled = x }
         if let x = v["driveFolder"] as? String { s.driveFolder = x }
         if let x = v["googleClientID"] as? String { s.googleClientID = x }
+        if let x = v["noticeMode"] as? String, let m = Settings.NoticeMode(rawValue: x) { s.noticeMode = m }
+        if let x = v["noticeLookback"] as? Int { s.noticeLookback = min(1000, max(1, x)) }
+        if let x = v["noticeText"] as? String { s.noticeText = x }
         try? s.save()
         if let x = v["startMode"] as? String, let mode = Prefs.StartMode(rawValue: x) { Prefs.shared.startMode = mode }
         if let x = v["soundDelay"] as? Double { Prefs.shared.soundDelay = x }

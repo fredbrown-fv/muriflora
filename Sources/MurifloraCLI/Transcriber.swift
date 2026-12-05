@@ -11,8 +11,10 @@ struct Word {
 enum Transcriber {
     static let locale = Locale(identifier: "en-US")
 
-    static func makeModule() -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+    /// live: also report words still being spoken (volatile results, about once a second with fastResults),
+    /// replaced as the engine settles on them. fastResults also brings finished lines a few seconds sooner.
+    static func makeModule(live: Bool = false) -> SpeechTranscriber {
+        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [],
                           attributeOptions: [.audioTimeRange])
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import MurifloraKit
 
 /// One line of the speaker timeline: what Zoom showed at `t` seconds into the recording.
 struct TimelineEntry: Codable {
@@ -81,7 +82,9 @@ struct Merger {
         var lines: [Line] = []
         var lastEnd = -Double.infinity
         for (word, who) in tagged.sorted(by: { $0.word.start < $1.word.start }) {
-            if var last = lines.last, last.speaker == who, word.start - lastEnd < 2 {
+            if var last = lines.last, last.speaker == who,
+               Paragraphs.continues(text: last.text.trimmingCharacters(in: .whitespaces), from: last.start, to: lastEnd,
+                                    start: word.start, end: word.end) {
                 last.text += word.text
                 last.end = word.end
                 lines[lines.count - 1] = last

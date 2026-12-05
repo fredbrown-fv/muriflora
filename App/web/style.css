@@ -451,3 +451,27 @@ ol { padding-left: 20px; } code { font-size: 12px; background: var(--sand); padd
 .about ul { padding-left: 20px; margin: 8px 0; } .about li { margin: 6px 0; }
 .about .pron { color: var(--muted); font-size: 13px; }
 .about .notes-pre { white-space: pre-wrap; font-size: 12.5px; background: var(--bg); border-radius: 10px; padding: 10px 12px; max-height: 220px; overflow: auto; }
+
+/* settings: categories + search */
+.setgrid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 26px; align-items: start; }
+.setnav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 8px; }
+.setnav input { padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); margin-bottom: 10px; }
+.setnav button { display: flex; gap: 9px; align-items: center; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 8px 10px; border-radius: 10px; font-weight: 600; font-size: 13px; }
+.setnav button span { width: 18px; text-align: center; }
+.setnav button:hover { background: color-mix(in srgb, var(--sky) 60%, transparent); }
+.setnav button.on { background: var(--sky); }
+.setbody section h1 { margin-top: 4px; }
+.setbody section + section h1 { margin-top: 10px; }
+.settings .card h2 + .hint:last-child { margin-bottom: 0; }
+.settings [hidden] { display: none !important; }
+.beta { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); vertical-align: 1px; }
+
+/* words still being spoken, before they're final */
+.line.partial { opacity: .62; }
+.line.partial .who { cursor: default; }
+.line.partial .who:hover { text-decoration: none; }
+.line.partial .text { font-style: italic; }
+.line.partial .caret { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--muted); vertical-align: middle; animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+.dot.paused { background: var(--muted); animation: none; }
+#now .grow { flex: 1; justify-content: center; }

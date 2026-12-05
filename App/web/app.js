@@ -32,11 +32,13 @@ window.Muriflora = {
     if (type === "state") { ui.state = data; applyTheme(); renderNow(); renderList(); renderBanners(); renderFoot(); if (ui.page !== "meeting") renderPage(); }
     else if (type === "view") { if (ui.page === "meeting") { ui.view = data.view; ui.editing = null; renderMeeting(true); } }
     else if (type === "nav") { navMeeting(data.to); }
-    else if (type === "scrollTo") { setTimeout(() => document.getElementById(data.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
+    else if (type === "scrollTo") { const sec = document.getElementById(data.id)?.closest("section[data-cat]"); if (sec) { ui.setCat = sec.dataset.cat; const q = $("#setq"); if (q) q.value = ""; filterSettings(); } setTimeout(() => document.getElementById(data.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
     else if (type === "focusSearch") { const q = $("#q"); q.focus(); q.select(); }
     else if (type === "focusFilter") { const f = $("#filter"); if (f) { f.focus(); f.select(); } else { const q = $("#q"); q.focus(); q.select(); } }
     else if (type === "meeting") { const first = !ui.meeting || ui.meeting.id !== data.id; ui.meeting = data; ui.openId = data.id; if (first) ui.filter = ""; renderPage(first); renderList(); }
     else if (type === "route") { go(data.page, data.id); }
+    else if (type === "partial") { ui.partial = data.lines || []; renderPartial(); }
+    else if (type === "diagnostics") { const d = $("#fbDiagText"); if (d) d.textContent = data.text; }
     else if (type === "search") { if (data.q === ui.query) { ui.hits = new Map(data.results.map(r => [r.id, r.snippet])); renderList(); } }
   },
 };
@@ -78,7 +80,7 @@ function renderFoot() {
   const a = ui.state?.app; if (!a) return;
   $("#sideFoot").innerHTML = `<a href="#" data-route="about">About Muriflora</a>`
     + (a.installing ? `<span class="upd">Installing ${esc(a.installing)}…</span>`
-      : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ Update to ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)}</span>`);
+      : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ Update to ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)} <span class="beta">beta</span></span>`);
 }
 
 // ---------- "now" card ----------
@@ -87,10 +89,17 @@ function renderNow() {
   const el = $("#now");
   let dot = "", label = "Ready", talk = "", sub = "", btn = "";
   if (s.phase === "recording" || s.phase === "starting") {
-    dot = "rec"; label = s.phase === "starting" ? "Starting…" : "Recording · " + fmtClock(s.elapsed);
-    talk = s.talking ? "🎙️ " + esc(s.talking) : (s.phase === "recording" ? "Listening…" : "");
-    sub = s.people ? s.people + " in the call" : "";
-    btn = `<div class="row"><button class="btn ghost small" data-open="${esc(s.session || "")}" ${s.session ? "" : "disabled"}>Live transcript</button><span style="flex:1"></span><button class="btn danger small" id="stopBtn">■ Stop</button></div>`;
+    dot = s.paused ? "paused" : "rec";
+    label = s.phase === "starting" ? "Starting…" : (s.paused ? "Paused · " : "Recording · ") + fmtClock(s.elapsed);
+    talk = s.paused ? "⏸ Nothing is being transcribed" : s.talking ? "🎙️ " + esc(s.talking) : (s.phase === "recording" ? "Listening…" : "");
+    const nt = s.notice || {};
+    const noted = { posted: "note posted in chat", already: "already noted in chat" + (nt.detail ? " by " + nt.detail : ""), self: "you're telling people", posting: "posting note…" }[nt.state];
+    sub = [s.people ? s.people + " in the call" : "", noted ? "💬 " + noted : ""].filter(Boolean).join(" · ");
+    const pauseBtn = s.phase !== "recording" ? "" : s.paused
+      ? `<button class="btn primary small grow" id="resumeBtn" title="Resume transcribing (⇧⌘P)">▶ Resume</button>`
+      : `<button class="btn ghost small grow" id="pauseBtn" title="Pause transcribing (⇧⌘P)">⏸ Pause</button>`;
+    btn = `<div class="row" style="gap:6px">${pauseBtn}<button class="btn danger small grow" id="stopBtn">■ Stop</button></div>
+      <button class="btn ghost small wide" style="margin-top:6px" data-open="${esc(s.session || "")}" ${s.session ? "" : "disabled"}>Live transcript</button>`;
   } else if (s.phase === "finishing") {
     dot = "rec"; label = "Finishing"; talk = "Writing the transcript and notes…";
     btn = s.slowStop ? `<button class="btn ghost small wide" id="forceBtn">Force stop and finish from the audio</button>` : "";
@@ -105,6 +114,8 @@ function renderNow() {
     <div class="talk">${talk}</div>${sub ? `<div class="sub" style="margin:-8px 0 10px">${esc(sub)}</div>` : ""}${btn}`;
   $("#startBtn")?.addEventListener("click", () => post("start"));
   $("#stopBtn")?.addEventListener("click", () => post("stop"));
+  $("#pauseBtn")?.addEventListener("click", () => post("pause"));
+  $("#resumeBtn")?.addEventListener("click", () => post("resume"));
   $("#forceBtn")?.addEventListener("click", () => post("forceStop"));
   $("#declineBtn")?.addEventListener("click", () => post("decline"));
 }
@@ -120,11 +131,18 @@ function renderBanners() {
     out.push(`<div class="banner warn"><div class="grow"><b>Muriflora needs a few permissions.</b> Switch on <b>Muriflora</b> in each. Screen Recording may need the app reopened.</div>${miss}</div>`);
   }
   if (s.claude?.prompt && allGranted()) out.push(`<div class="banner"><div class="grow">🌼 <b>Let Claude read your meetings.</b> Connect Muriflora to ${[s.claude.code, s.claude.desktop].filter(x => x === "missing" || x === "stale").length > 1 ? "Claude Code and Claude Desktop" : s.claude.code === "missing" || s.claude.code === "stale" ? "Claude Code" : "Claude Desktop"} so you can ask about past meetings. Read-only, on this Mac.</div><button class="btn primary small" id="claudeAll">Connect</button><button class="btn ghost small" id="claudeLater">Not now</button></div>`);
+  const nt = s.notice || {}, live = s.phase === "recording" || s.phase === "starting";
+  if (live && (nt.state === "ask" || nt.state === "failed")) out.push(`<div class="banner ${nt.state === "failed" ? "warn" : ""}"><div class="grow">💬 ${nt.state === "failed"
+      ? `<b>Couldn't post the note in Zoom's chat</b> (${esc(nt.detail || "")}). Let people know another way, or try again.`
+      : `<b>Let people know you're transcribing.</b> Some places require everyone in a conversation to agree.`}</div>
+    <button class="btn primary small" id="noticePost">${nt.state === "failed" ? "Try again" : "Post note in chat"}</button><button class="btn ghost small" id="noticeSelf">I'll tell them myself</button></div>`);
   if (s.problem) out.push(`<div class="banner bad"><div class="grow">${esc(s.problem)}</div><button class="btn small" id="dismissProblem">Dismiss</button></div>`);
   if (s.warning && (s.phase === "recording" || s.phase === "starting")) out.push(`<div class="banner warn"><div class="grow">⚠️ ${esc(s.warning)}</div></div>`);
   if (s.driveStatus && /fail|error|Couldn/i.test(s.driveStatus)) out.push(`<div class="banner bad"><div class="grow">${esc(s.driveStatus)}</div></div>`);
   $("#banners").innerHTML = out.join("");
   document.querySelectorAll("[data-perm]").forEach(b => b.addEventListener("click", () => post("permission", { kind: b.dataset.perm })));
+  $("#noticePost")?.addEventListener("click", e => { e.target.disabled = true; e.target.textContent = "Posting…"; post("noticePost"); });
+  $("#noticeSelf")?.addEventListener("click", () => post("noticeSelf"));
   $("#dismissProblem")?.addEventListener("click", () => post("dismissProblem"));
   $("#claudeAll")?.addEventListener("click", e => { e.target.disabled = true; e.target.textContent = "Connecting…"; post("claudeSetup", { which: "all" }); });
   $("#claudeLater")?.addEventListener("click", () => post("claudeDismiss"));
@@ -171,6 +189,7 @@ function renderList() {
 function renderPage(reset) {
   const page = $("#page");
   if (ui.page === "settings") { if (reset || !page.querySelector(".settings")) page.innerHTML = settingsHTML(); syncSettings(); return; }
+  if (ui.page === "feedback") { if (reset || !page.querySelector(".feedback")) { page.innerHTML = feedbackHTML(); wireFeedback(); } return; }
   if (ui.page === "about") { const key = JSON.stringify(ui.state?.app); if (reset || page.dataset.about !== key || !page.querySelector(".about")) { page.dataset.about = key; page.innerHTML = aboutHTML(); } return; }
   if (ui.page === "meeting") { renderMeeting(reset); return; }
   const key = JSON.stringify([ui.range, ui.query, ui.hits && [...ui.hits.keys()], (ui.state?.meetings || []).map(m => m.id + m.title)]);
@@ -194,6 +213,9 @@ function renderMeeting(reset) {
   if (!m) { page.innerHTML = `<div class="wrap"><div class="empty">Loading…</div></div>`; return; }
   const scrolledToEnd = page.scrollHeight - page.scrollTop - page.clientHeight < 80;
   const keep = !reset ? page.scrollTop : 0;
+  // live lines re-render the page often: keep what's being typed
+  const box = $("#editBox"), draft = box && { v: box.value, a: box.selectionStart, b: box.selectionEnd };
+  const t0 = $("#title"), titling = t0 && document.activeElement === t0 ? t0.textContent : null;
   const started = new Date(m.start);
   const tabs = [["transcript", "Transcript"], ["withChat", "Transcript + chat"], ["chat", "Chat"], ["notes", "Notes"]];
   page.innerHTML = `<div class="wrap">
@@ -212,7 +234,20 @@ function renderMeeting(reset) {
       <span class="spacer"></span>${ui.view === "notes" ? "" : `<input id="filter" type="search" placeholder="Find in this meeting" value="${esc(ui.filter)}">`}</div>
     <div class="card" id="body">${ui.view === "notes" ? notesHTML(m.summary) : linesHTML(m)}</div></div>`;
   wireMeeting(m);
+  if (draft && $("#editBox")) { const b = $("#editBox"); b.value = draft.v; b.setSelectionRange(draft.a, draft.b); }
+  if (titling !== null) { const t = $("#title"); t.textContent = titling; t.focus(); const r = document.createRange(); r.selectNodeContents(t); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  renderPartial();
   if (m.live && ui.follow && (scrolledToEnd || reset)) page.scrollTop = page.scrollHeight; else page.scrollTop = keep;
+}
+
+// What's being said right now (not final yet): grey lines under the transcript, replaced as the words settle.
+function renderPartial() {
+  const el = $("#partial"); if (!el) return;
+  const page = $("#page"), atEnd = page.scrollHeight - page.scrollTop - page.clientHeight < 80;
+  const lines = (ui.meeting?.live ? ui.partial || [] : []).slice().sort((a, b) => a.t - b.t);
+  el.innerHTML = lines.map(l => `<div class="line partial"><span class="time">${fmtTime(l.t)}</span>
+    <div><span class="who" style="--sp:${speakerColor(l.who)}">${esc(l.who || "Unknown speaker")}</span><div class="text">${esc(l.text)}<span class="caret"></span></div></div><span></span></div>`).join("");
+  if (ui.follow && atEnd) page.scrollTop = page.scrollHeight;
 }
 
 function linesHTML(m) {
@@ -223,9 +258,19 @@ function linesHTML(m) {
   if (q) rows = rows.filter(e => (e.text || "").toLowerCase().includes(q) || (e.who || "").toLowerCase().includes(q));
   let html = "";
   if (ui.view !== "chat" && atStart.length && !q) html += `<div class="line event"><span class="time">0:00</span><span>In the call when recording started: ${esc(atStart.join(", "))}</span><span></span></div>`;
+  // a follow-on line from the same person (meetings recorded before paragraphs were joined) shows without its own
+  // time and name, so it reads as one paragraph; same limits as Paragraphs in Session.swift
+  const groups = [];
   for (const e of rows) {
+    const g = groups[groups.length - 1];
+    if (e.kind === "speech" && !q && g && g.kind === "speech" && g.who === e.who && e.t - g.endT < 2 && (e.end || e.t) - g.t < 35) {
+      g.parts.push(e); g.endT = e.end || e.t; g.text += " " + e.text;
+    } else groups.push({ ...e, parts: [e], endT: e.end || e.t });
+  }
+  for (const e of groups) {
+    const ids = e.parts.map(p => p.id).join(",");
     if (e.kind === "join" || e.kind === "leave" || e.kind === "meta") {
-      const what = e.kind === "meta" ? "Recording resumed after an interruption" : `${esc(e.who)} ${e.kind === "join" ? "joined" : "left"}`;
+      const what = e.kind === "meta" ? ({ paused: "⏸ Transcription paused", unpaused: "▶ Transcription resumed" }[e.text] || "Recording resumed after an interruption") : `${esc(e.who)} ${e.kind === "join" ? "joined" : "left"}`;
       html += `<div class="line event" data-id="${esc(e.id)}"><span class="time">${fmtTime(e.t)}</span><span>${what}</span><span class="tools"><button class="icon" data-del title="Delete line">🗑</button></span></div>`;
       continue;
     }
@@ -233,13 +278,14 @@ function linesHTML(m) {
     const body = ui.editing === e.id
       ? `<textarea id="editBox">${esc(e.text)}</textarea><div class="editbar"><button class="btn primary small" data-save>Save</button><button class="btn ghost small" data-cancel>Cancel</button><span style="color:var(--muted);font-size:12px;align-self:center">⌘↩ to save · Esc to cancel</span></div>`
       : `<div class="text" title="Double-click to edit">${esc(e.text)}</div>`;
-    html += `<div class="line ${chat ? "chat" : ""}" data-id="${esc(e.id)}">
+    html += `<div class="line ${chat ? "chat" : ""}" data-id="${esc(e.id)}" data-ids="${esc(ids)}">
       <span class="time">${chat ? esc(e.clock || fmtTime(e.t)) : fmtTime(e.t)}</span>
       <div>${chat ? '<span class="bubble">💬</span>' : ""}<button class="who ${unknown ? "unknown" : ""}" style="--sp:${speakerColor(e.who)}" data-who>${esc(e.who || "Unknown speaker")}</button>${body}</div>
       <span class="tools"><button class="icon" data-edit title="Edit text">✏️</button><button class="icon" data-del title="Delete line">🗑</button></span></div>`;
   }
-  if (!rows.length) html += `<div class="empty">${q ? "Nothing matches." : ui.view === "chat" ? "No chat messages were captured." : m.live ? "Listening… lines appear a few seconds after they're spoken." : "No transcript."}</div>`;
-  if (m.live) html += `<div class="livebar"><span class="dot rec"></span> Live — new lines appear as people talk <span style="flex:1"></span><label><input type="checkbox" id="follow" ${ui.follow ? "checked" : ""}> Follow along</label></div>`;
+  if (!rows.length) html += `<div class="empty">${q ? "Nothing matches." : ui.view === "chat" ? "No chat messages were captured." : m.live ? "Listening…" : "No transcript."}</div>`;
+  if (m.live && ui.view !== "chat" && !q) html += `<div id="partial"></div>`;
+  if (m.live) html += `<div class="livebar"><span class="dot ${ui.state?.paused ? "paused" : "rec"}"></span> ${ui.state?.paused ? "Paused — nothing is being transcribed" : "Live — words appear as people talk"} <span style="flex:1"></span><label><input type="checkbox" id="follow" ${ui.follow ? "checked" : ""}> Follow along</label></div>`;
   return `<div class="lines">${html}</div>`;
 }
 
@@ -276,29 +322,38 @@ function wireMeeting(m) {
   body.addEventListener("dblclick", e => { const line = e.target.closest(".line[data-id]"); if (line && e.target.closest(".text")) startEdit(line.dataset.id); });
   body.addEventListener("click", e => {
     const line = e.target.closest(".line[data-id]"); if (!line) return;
-    const id = line.dataset.id;
+    const id = line.dataset.id, ids = (line.dataset.ids || id).split(",");
     if (e.target.closest("[data-edit]")) startEdit(id);
-    else if (e.target.closest("[data-del]")) post("delete", { id });
-    else if (e.target.closest("[data-save]")) { post("edit", { id, text: $("#editBox").value }); ui.editing = null; }
+    else if (e.target.closest("[data-del]")) ids.forEach(id => post("delete", { id }));
+    else if (e.target.closest("[data-save]")) saveEdit($("#editBox").value);
     else if (e.target.closest("[data-cancel]")) { ui.editing = null; renderMeeting(); }
-    else if (e.target.closest("[data-who]")) speakerMenu(e.target.closest("[data-who]"), id);
+    else if (e.target.closest("[data-who]")) speakerMenu(e.target.closest("[data-who]"), ids);
   });
   const box = $("#editBox");
   if (box) {
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
     box.addEventListener("keydown", e => {
-      if (e.key === "Enter" && e.metaKey) { post("edit", { id: ui.editing, text: box.value }); ui.editing = null; }
+      if (e.key === "Enter" && e.metaKey) saveEdit(box.value);
       if (e.key === "Escape") { ui.editing = null; renderMeeting(); }
     });
   }
 }
 function startEdit(id) { ui.editing = id; renderMeeting(); }
+/// A paragraph made of several saved lines: the edited text goes on the first, the rest are removed.
+function saveEdit(text) {
+  const line = document.querySelector(`.line[data-id="${CSS.escape(ui.editing)}"]`);
+  const ids = (line?.dataset.ids || ui.editing).split(",");
+  post("edit", { id: ids[0], text });
+  ids.slice(1).forEach(id => post("delete", { id }));
+  ui.editing = null;
+}
 document.addEventListener("keydown", e => {
   // ⌘Z outside a text box undoes the last transcript fix (preventDefault keeps the Edit menu out of it)
   if (e.key === "z" && e.metaKey && !e.shiftKey && !e.target.closest("textarea, input, [contenteditable]") && ui.page === "meeting") { e.preventDefault(); post("undo"); }
 });
 
-function speakerMenu(btn, id) {
+function speakerMenu(btn, ids) {
+  const id = ids[0];
   const m = ui.meeting, cur = btn.textContent;
   const people = [...new Set([...(m.people || []), ...m.entries.map(e => e.who).filter(Boolean)])].filter(p => p !== "Unknown speaker");
   const pop = $("#pop"), r = btn.getBoundingClientRect();
@@ -310,32 +365,59 @@ function speakerMenu(btn, id) {
   pop.style.top = Math.min(r.bottom + 4, innerHeight - 370) + "px";
   pop.onclick = e => {
     const one = e.target.closest("[data-p]"), all = e.target.closest("[data-all]");
-    if (one) { post("speaker", { id, who: one.dataset.p }); hidePop(); }
+    if (one) { ids.forEach(id => post("speaker", { id, who: one.dataset.p })); hidePop(); }
     if (all) { post("renameFrom", { id, who: all.dataset.all }); hidePop(); }
   };
-  $("#otherName").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.value.trim()) { post("speaker", { id, who: e.target.value.trim() }); hidePop(); } });
+  $("#otherName").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.value.trim()) { ids.forEach(id => post("speaker", { id, who: e.target.value.trim() })); hidePop(); } });
 }
 function hidePop() { $("#pop").hidden = true; }
 
 // ---------- settings ----------
 const sw = (id, on) => `<span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></span>`;
 
+// Settings: categories on the left, a search box above them. All sections are in the page; the search shows
+// matching rows from every section, otherwise only the chosen section shows.
+const SET_CATS = [
+  ["general", "⚙️", "General"],
+  ["meetings", "🔔", "Meetings & alerts"],
+  ["telling", "💬", "Telling people"],
+  ["look", "🎨", "Appearance"],
+  ["storage", "🗂️", "Storage & Drive"],
+  ["claude", "🌼", "Claude"],
+];
+const ALL_PARTY = "California, Florida, Illinois, Maryland, Massachusetts, Montana, New Hampshire, Pennsylvania and Washington";
+
 function settingsHTML() {
   const s = ui.state.settings, a = s.alert, p = ui.state.permissions;
-  const mode = (k, t, d) => `<label class="radio ${s.startMode === k ? "on" : ""}"><input type="radio" name="mode" value="${k}" ${s.startMode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`;
+  ui.setCat = ui.setCat || "general";
+  const radio = (name, cur, k, t, d) => `<label class="radio ${cur === k ? "on" : ""}"><input type="radio" name="${name}" value="${k}" ${cur === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`;
   const perm = (k, n) => `<div class="perm"><span class="${p[k] ? "ok" : "bad"}">${p[k] ? "✔︎" : "✘"}</span><span style="flex:1">${n}</span>${p[k] ? "" : `<button class="btn small" data-perm="${k}">Allow…</button>`}</div>`;
-  return `<div class="wrap settings"><h1>Settings</h1>
-  <div class="card"><h2>Look</h2><p class="hint">Light or dark follows your Mac unless you pick one here. Every color scheme has both.</p>
-    <div class="seg" id="appearance">${[["system", "Match System"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => `<button data-appearance="${k}" class="${s.appearance === k ? "on" : ""}">${n}</button>`).join("")}</div>
-    <div class="themes">${s.themes.map(t => `<button class="theme ${s.theme === t.id ? "on" : ""}" data-theme-pick="${t.id}"><div class="sw" data-theme="${t.id}"></div><div class="nm">${esc(t.name)}</div></button>`).join("")}</div></div>
+  const sec = (cat, body) => { const c = SET_CATS.find(x => x[0] === cat); return `<section data-cat="${cat}"><h1>${c[2]}</h1>${body}</section>`; };
+  const nm = s.noticeMode;
+  return `<div class="wrap settings"><div class="setgrid">
+  <nav class="setnav">
+    <input id="setq" type="search" placeholder="Search settings" autocomplete="off">
+    ${SET_CATS.map(([k, i, n]) => `<button data-cat-pick="${k}" class="${ui.setCat === k ? "on" : ""}"><span>${i}</span>${n}</button>`).join("")}
+  </nav>
+  <div class="setbody">
 
+  ${sec("general", `
+  <div class="card"><h2>Permissions</h2><p class="hint">macOS asks once for each. Switch on <b>Muriflora</b> in System Settings when it opens.</p>
+    ${perm("accessibility", "Accessibility: read names and chat from Zoom")}${perm("screen", "Screen & System Audio Recording: hear Zoom")}${perm("microphone", "Microphone: hear you")}</div>
+  <div class="card"><h2>Startup and updates</h2>
+    <div class="field"><label>Open Muriflora when I log in (and restart it if it crashes)</label>${sw("atLogin", s.atLogin)}</div>
+    <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: you're told about new versions and choose when to install (Muriflora → About).</span></label>${sw("autoUpdate", ui.state.app.autoUpdate)}</div>
+  </div>`)}
+
+  ${sec("meetings", `
   <div class="card"><h2>When a Zoom meeting starts</h2><p class="hint">Muriflora notices Zoom meetings by itself, and stops and writes the transcript when the meeting window closes.</p>
     <div class="radios">
-      ${mode("ask", "Flash and beep until I start recording", "The menu-bar icon flashes, then beeps. Click it to start, or choose “Not this meeting”.")}
-      ${mode("auto", "Start recording automatically", "Every Zoom meeting is recorded from the moment it starts.")}
-      ${mode("off", "Do nothing", "Start recordings yourself.")}
-    </div></div>
-
+      ${radio("mode", s.startMode, "ask", "Flash and beep until I start recording", "The menu-bar icon flashes, then beeps. Click it to start, or choose “Not this meeting”.")}
+      ${radio("mode", s.startMode, "auto", "Start recording automatically", "Every Zoom meeting is recorded from the moment it starts.")}
+      ${radio("mode", s.startMode, "off", "Do nothing", "Start recordings yourself.")}
+    </div>
+    <div class="field" style="margin-top:8px"><label>Open Zoom's chat panel when recording starts (needed to capture chat and post the note)</label>${sw("openChatPanel", s.openChatPanel)}</div>
+  </div>
   <div class="card"><h2>Alert</h2><p class="hint">How the reminder sounds. Snooze or mute it any time from the menu-bar icon.</p>
     <div class="field"><label>Mute (flash only, no sound)</label>${sw("a-muted", a.muted)}</div>
     <div class="field"><label>Sound</label><select id="a-sound">${s.sounds.map(x => `<option value="${x.id}" ${x.id === a.sound ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select><button class="btn small" id="prevSound">▶︎ Play</button></div>
@@ -347,32 +429,36 @@ function settingsHTML() {
     <div class="field"><label>Also say a phrase</label>${sw("a-speaks", a.speaks)}</div>
     <div class="field"><label>Phrase (<code>{meeting}</code> = meeting name)</label><input type="text" id="a-phrase" value="${esc(a.phrase)}"><button class="btn small" id="prevVoice">▶︎ Say</button></div>
     <div class="field"><label>Snooze all alerts</label><span id="snoozeBox"></span></div>
-  </div>
+  </div>`)}
 
-  <div class="card"><h2>Recording</h2>
-    <div class="field"><label>Open Zoom's chat panel when recording starts (needed to capture chat)</label>${sw("openChatPanel", s.openChatPanel)}</div>
-    <div class="field"><label>Open Muriflora when I log in (and restart it if it crashes)</label>${sw("atLogin", s.atLogin)}</div>
-    <div class="field"><label>Keep Muriflora up to date automatically</label>${sw("autoUpdate", ui.state.app.autoUpdate)}</div>
-    <h2 style="margin-top:14px">Permissions</h2>${perm("accessibility", "Accessibility: read names and chat from Zoom")}${perm("screen", "Screen & System Audio Recording: hear Zoom")}${perm("microphone", "Microphone: hear you")}
+  ${sec("telling", `
+  <div class="card"><h2>Let people know they're being transcribed</h2><p class="hint">Some places require everyone in a conversation to agree to it being recorded or transcribed. A short note in Zoom's chat tells everyone, and the chat keeps it for people who join later.</p>
+    <div class="radios">
+      ${radio("notice", nm, "ifMissing", "Post a note in Zoom's chat, unless it's already there", "Looks back through recent chat for an earlier note, from you or anyone else using Muriflora, so a meeting gets it once.")}
+      ${radio("notice", nm, "always", "Always post a note in Zoom's chat", "Every time you start transcribing.")}
+      ${radio("notice", nm, "ask", "Remind me, and let me choose", "When transcribing starts, Muriflora asks: post the note, or you'll tell people yourself. No reminder if the note is already in the chat.")}
+      ${radio("notice", nm, "off", "Don't post anything or remind me", "Muriflora won't mention it. You can still post the note from the menu-bar icon.")}
+    </div>
+    <div class="banner warn offwarn" ${nm === "off" ? "" : "hidden"} style="margin:12px 0 0"><div class="grow"><b>Only turn this off if no one needs to be told.</b> In the US, ${ALL_PARTY} require everyone's agreement, and Connecticut, Michigan, Nevada and Oregon do for some conversations; so do many other countries. What matters is where each person in the meeting is, not just where you are. This isn't legal advice: ask your company if you're unsure.</div></div>
   </div>
+  <div class="card"><h2>The note</h2>
+    <div class="field"><label>Look back through this many chat messages for an earlier note</label><input type="number" id="noticeLookback" min="1" max="1000" value="${s.noticeLookback}"></div>
+    <div class="field"><label>Note</label><input type="text" id="noticeText" value="${esc(s.noticeText)}" placeholder="${esc(s.noticeDefault)}" style="min-width:340px"></div>
+    <p class="hint" style="margin:6px 0 0">Posted as “<span id="noticePreview">${esc(s.noticeText || s.noticeDefault)}</span>”, with the word Muriflora linked to <a href="#" data-url="${esc(s.noticeLink)}">a short page about it</a>. Any chat message that mentions Muriflora counts as an earlier note.</p>
+  </div>`)}
 
-  <div class="card" id="claudeCard"><h2>Use with Claude</h2><p class="hint">Muriflora includes a read-only MCP server, so Claude can list, search and read your meetings and notes. It only reads your Muriflora folder: it can't record, change or send anything.</p>
-    <div id="claudeRows"></div>
-    <details><summary>Set it up by hand instead</summary>
-      <p class="hint" style="margin-top:8px">Claude Code, in Terminal: <button class="btn small" data-copy="${esc(ui.state.app.mcpAdd)}">Copy</button></p>
-      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpAdd)}</code>
-      <p class="hint" style="margin-top:8px">Claude Desktop: Settings → Developer → Edit Config, under <code>mcpServers</code>: <button class="btn small" data-copy="${esc(ui.state.app.mcpDesktop)}">Copy</button></p>
-      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
-    </details>
-    <p class="hint" style="margin-top:10px">Then ask Claude things like “what did we decide in yesterday's planning meeting?” or “find where Ana talked about the budget”.</p>
-  </div>
+  ${sec("look", `
+  <div class="card"><h2>Light or dark</h2><p class="hint">Follows your Mac unless you pick one here. Every color scheme has both.</p>
+    <div class="seg" id="appearance">${[["system", "Match System"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => `<button data-appearance="${k}" class="${s.appearance === k ? "on" : ""}">${n}</button>`).join("")}</div></div>
+  <div class="card"><h2>Color scheme</h2>
+    <div class="themes">${s.themes.map(t => `<button class="theme ${s.theme === t.id ? "on" : ""}" data-theme-pick="${t.id}"><div class="sw" data-theme="${t.id}"></div><div class="nm">${esc(t.name)}</div></button>`).join("")}</div></div>`)}
 
+  ${sec("storage", `
   <div class="card"><h2>Keep on this Mac</h2><p class="hint">Older files go to the Trash, so they can still be recovered for a while.</p>
     <div class="field"><label>Keep audio for (days)</label><input type="number" id="audioDays" min="1" max="3650" value="${s.audioDays}"></div>
     <div class="field"><label>Keep transcripts and notes for (days)</label><input type="number" id="transcriptDays" min="1" max="36500" value="${s.transcriptDays}"></div>
     <div class="field"><label>Also move the Google Doc to Drive's trash when a transcript ages out</label>${sw("archiveDeletesDrive", s.archiveDeletesDrive)}</div>
   </div>
-
   <div class="card"><h2>Google Drive</h2><p class="hint">Each finished meeting becomes a Google Doc: notes first, then the transcript with chat. Edits update the same Doc. Muriflora can only see files it creates.</p>
     <div class="field"><label>Save meetings to Google Drive</label>${sw("driveEnabled", s.driveEnabled)}</div>
     <div class="field"><label>Folder (use / for sub-folders)</label><input type="text" id="driveFolder" value="${esc(s.driveFolder)}"></div>
@@ -386,7 +472,54 @@ function settingsHTML() {
       <li>APIs &amp; Services → OAuth consent screen: set it up (<i>Internal</i>, if your Workspace allows it).</li>
       <li>Credentials → Create credentials → OAuth client ID → Application type <b>Desktop app</b>.</li>
       <li>Paste the client ID and secret above, then Connect.</li></ol></details>
-  </div></div>`;
+  </div>`)}
+
+  ${sec("claude", `
+  <div class="card" id="claudeCard"><h2>Use with Claude</h2><p class="hint">Muriflora includes a read-only MCP server, so Claude can list, search and read your meetings and notes. It only reads your Muriflora folder: it can't record, change or send anything.</p>
+    <div id="claudeRows"></div>
+    <details><summary>Set it up by hand instead</summary>
+      <p class="hint" style="margin-top:8px">Claude Code, in Terminal: <button class="btn small" data-copy="${esc(ui.state.app.mcpAdd)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpAdd)}</code>
+      <p class="hint" style="margin-top:8px">Claude Desktop: Settings → Developer → Edit Config, under <code>mcpServers</code>: <button class="btn small" data-copy="${esc(ui.state.app.mcpDesktop)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
+    </details>
+    <p class="hint" style="margin-top:10px">Then ask Claude things like “what did we decide in yesterday's planning meeting?” or “find where Ana talked about the budget”.</p>
+  </div>`)}
+  <p class="hint nohits" hidden>No settings match.</p>
+  </div></div></div>`;
+}
+
+/// Shows the chosen section, or, while searching, every row that matches.
+function filterSettings() {
+  const q = ($("#setq")?.value || "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+  const hit = el => { const t = el.textContent.toLowerCase(); return words.every(w => t.includes(w)); };
+  let any = false;
+  document.querySelectorAll(".setnav [data-cat-pick]").forEach(b => b.classList.toggle("on", !q && b.dataset.catPick === ui.setCat));
+  document.querySelectorAll(".setbody section").forEach(sec => {
+    if (!q) {
+      sec.hidden = sec.dataset.cat !== ui.setCat;
+      sec.querySelectorAll("[data-fhide]").forEach(el => { el.hidden = false; delete el.dataset.fhide; });
+      return;
+    }
+    let secHit = false;
+    sec.querySelectorAll(".card").forEach(card => {
+      const whole = hit(card.querySelector("h2") || card);
+      let cardHit = whole;
+      const parts = [...card.children].flatMap(c => c.classList.contains("radios") ? [...c.children] : [c]);
+      for (const c of parts) {
+        if (c.tagName === "H2" || c.classList.contains("offwarn")) continue;
+        const show = whole || hit(c);
+        if (show) cardHit = true;
+        if (show) { if (c.dataset.fhide) { c.hidden = false; delete c.dataset.fhide; } }
+        else if (!c.hidden) { c.hidden = true; c.dataset.fhide = "1"; }
+      }
+      if (cardHit) { if (card.dataset.fhide) { card.hidden = false; delete card.dataset.fhide; } }
+      else if (!card.hidden) { card.hidden = true; card.dataset.fhide = "1"; }
+      secHit = secHit || cardHit;
+    });
+    sec.hidden = !secHit; any = any || secHit;
+  });
+  const nh = $(".setbody .nohits"); if (nh) nh.hidden = !q || any;
 }
 
 function syncSettings() {
@@ -399,16 +532,28 @@ function syncSettings() {
   const send = values => post("settings", { values });
   page.addEventListener("change", e => {
     const t = e.target, id = t.id;
-    if (t.name === "mode") { send({ startMode: t.value }); document.querySelectorAll(".radio").forEach(r => r.classList.toggle("on", r.contains(t))); return; }
+    if (t.name === "mode" || t.name === "notice") {
+      send(t.name === "mode" ? { startMode: t.value } : { noticeMode: t.value });
+      document.querySelectorAll(`input[name=${t.name}]`).forEach(i => i.closest(".radio").classList.toggle("on", i === t));
+      if (t.name === "notice") $(".offwarn").hidden = t.value !== "off";
+      return;
+    }
     if (id.startsWith("a-")) {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
     if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate"].includes(id)) send({ [id]: t.checked });
-    if (["audioDays", "transcriptDays", "soundDelay"].includes(id)) send({ [id]: Number(t.value) });
+    if (["audioDays", "transcriptDays", "soundDelay", "noticeLookback"].includes(id)) send({ [id]: Number(t.value) });
+    if (id === "noticeText") send({ noticeText: t.value });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });
   });
+  page.addEventListener("input", e => {
+    if (e.target.id === "setq") filterSettings();
+    if (e.target.id === "noticeText") $("#noticePreview").textContent = e.target.value.trim() || s.noticeDefault;
+  });
   page.addEventListener("click", e => {
+    const cat = e.target.closest("[data-cat-pick]");
+    if (cat) { ui.setCat = cat.dataset.catPick; $("#setq").value = ""; filterSettings(); $("#page").scrollTop = 0; }
     const th = e.target.closest("[data-theme-pick]");
     if (th) { document.documentElement.dataset.theme = th.dataset.themePick; send({ theme: th.dataset.themePick }); document.querySelectorAll(".theme").forEach(x => x.classList.toggle("on", x === th)); renderList(); }
     const ap = e.target.closest("[data-appearance]");
@@ -424,7 +569,7 @@ function syncSettings() {
     if (e.target.closest("[data-claude-restart]")) post("claudeRestartDesktop");
     const sn = e.target.closest("[data-snooze]"); if (sn) post("snooze", { minutes: Number(sn.dataset.snooze) });
   });
-  renderSnooze(); renderClaude();
+  renderSnooze(); renderClaude(); filterSettings();
 }
 const CLAUDE_TEXT = {
   ready: ['<span class="ok">✔︎ Connected</span>', ""],
@@ -447,6 +592,30 @@ function renderSnooze() {
     : [[30, "30 min"], [60, "1 hour"], [180, "3 hours"]].map(([m, n]) => `<button class="btn ghost small" data-snooze="${m}">${n}</button>`).join(" ");
 }
 
+// ---------- feedback ----------
+function feedbackHTML() {
+  const kind = (k, t) => `<label class="radio ${k === "broken" ? "on" : ""}"><input type="radio" name="fbKind" value="${k}" ${k === "broken" ? "checked" : ""}><span><b>${t}</b></span></label>`;
+  return `<div class="wrap settings feedback"><h1>Report a problem or idea</h1>
+  <div class="card"><p class="hint">This opens Muriflora's feedback form in your browser, filled in with what you write here. You'll need to sign in to Google, and only the Muriflora maintainer sees what you send. Check it there, then click Submit.</p>
+    <div class="radios">${kind("broken", "Something isn't working")}${kind("idea", "An idea or request")}${kind("other", "Something else")}</div>
+    <p style="margin:14px 0 6px"><b>What happened, or what would you like?</b></p>
+    <textarea id="fbText" rows="6" placeholder="What you did, what you expected, and what happened instead." style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--bg)"></textarea>
+    <div class="field" style="margin-top:8px"><label>Include diagnostics<br><span class="pron">Versions, permissions, settings and the last recording's status messages. Never what anyone said or typed, meeting names, people or passwords.</span></label>${sw("fbDiag", true)}</div>
+    <details id="fbDetails"><summary>Show exactly what's included</summary><pre id="fbDiagText" class="notes-pre" style="white-space:pre-wrap;font-size:12px">Loading…</pre></details>
+    <p style="margin-top:14px"><button class="btn primary" id="fbSend">Open the form</button></p>
+  </div></div>`;
+}
+function wireFeedback() {
+  post("feedbackDiag");
+  document.querySelectorAll("input[name=fbKind]").forEach(i => i.addEventListener("change", () =>
+    document.querySelectorAll("input[name=fbKind]").forEach(j => j.closest(".radio").classList.toggle("on", j.checked))));
+  $("#fbDiag").addEventListener("change", e => { $("#fbDetails").hidden = !e.target.checked; });
+  $("#fbSend").addEventListener("click", () => {
+    post("feedbackOpen", { kind: $("input[name=fbKind]:checked").value, text: $("#fbText").value.trim(), diag: $("#fbDiag").checked });
+    $("#fbSend").textContent = "Opened in your browser ✓";
+  });
+}
+
 // ---------- about ----------
 function aboutHTML() {
   const a = ui.state?.app || {};
@@ -459,8 +628,12 @@ function aboutHTML() {
           : `<button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button>`}</p>`
     : `<p>${esc(a.updateStatus || "")}${a.lastChecked ? ` <span class="pron">Last checked ${esc(new Date(a.lastChecked).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}.</span>` : ""}</p>`;
   return `<div class="wrap about">
-  <div class="top">${LOGO()}<h1>Muriflora</h1><div class="ver">Version ${esc(a.version || "")}${built ? " (" + built + ")" : ""}</div>
+  <div class="top">${LOGO()}<h1>Muriflora</h1><div class="ver">Version ${esc(a.version || "")} <span class="beta">beta</span>${built ? " (" + built + ")" : ""}</div>
     <p class="tagline">Meeting transcripts with real names, made on your Mac.</p></div>
+
+  <div class="card"><h2>This is a beta</h2>
+    <p>Muriflora is new and still changing. Transcripts can miss or mishear words, put a line under the wrong name, or miss chat messages, and a Zoom update can break how it reads the meeting. Check the transcript before you quote someone or rely on a number or decision, and keep your own notes for anything important.</p>
+    <p><button class="btn" data-route="feedback">Report a problem or idea</button></p></div>
 
   <div class="card"><h2>Updates</h2>${upd}
     <p><button class="btn" id="checkUpd" ${a.checking ? "disabled" : ""}>${a.checking ? "Checking…" : "Check for Updates"}</button>
