@@ -188,14 +188,22 @@ function renderNow() {
     btn = `<button class="btn primary wide" id="startBtn" ${allGranted() ? "" : "disabled"}>● Start recording</button>`
       + ((s.nudge === "asking" || s.nudge === "missed") ? `<button class="btn ghost small wide" style="margin-top:6px" id="declineBtn">Not this meeting</button>` : "");
   }
-  el.innerHTML = `<div class="row"><span class="dot ${dot}"></span><span class="label">${label}</span></div>
-    <div class="talk">${talk}</div>${sub ? `<div class="sub" style="margin:-8px 0 10px">${esc(sub)}</div>` : ""}${btn}`;
-  $("#startBtn")?.addEventListener("click", () => post("start"));
-  $("#stopBtn")?.addEventListener("click", () => post("stop"));
-  $("#pauseBtn")?.addEventListener("click", () => post("pause"));
-  $("#resumeBtn")?.addEventListener("click", () => post("resume"));
-  $("#forceBtn")?.addEventListener("click", () => post("forceStop"));
-  $("#declineBtn")?.addEventListener("click", () => post("decline"));
+  // State arrives several times a second while people talk. Only the parts that changed are redrawn: rebuilding
+  // the buttons between a press and its release would swallow the click.
+  if (!el.querySelector(":scope > .nowhead")) {
+    el.innerHTML = `<div class="row nowhead"><span class="dot"></span><span class="label"></span></div><div class="talk"></div><div class="sub" style="margin:-8px 0 10px"></div><div class="nowbtns"></div>`;
+    el.addEventListener("click", e => {
+      const act = { startBtn: "start", stopBtn: "stop", pauseBtn: "pause", resumeBtn: "resume", forceBtn: "forceStop", declineBtn: "decline" }[e.target.closest("button")?.id];
+      if (act) post(act);
+    });
+  }
+  const set = (sel, html) => { const n = el.querySelector(sel); if (n.innerHTML !== html) n.innerHTML = html; return n; };
+  el.querySelector(".nowhead .dot").className = `dot ${dot}`;
+  set(".nowhead .label", label);
+  set(".talk", talk);
+  set(".sub", sub ? esc(sub) : "").hidden = !sub;
+  const btns = el.querySelector(".nowbtns");
+  if (btns.dataset.html !== btn) { btns.dataset.html = btn; btns.innerHTML = btn; }
 }
 const allGranted = () => { const p = ui.state?.permissions; return p && p.accessibility && p.screen && p.microphone; };
 

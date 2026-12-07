@@ -105,15 +105,24 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func start(allAudio: Bool, rawMic: Bool = false) async throws {
         // The mic, through macOS's voice processing (as in FaceTime): it removes what the speakers play, so
         // without headphones the call doesn't end up in your track too. If it can't start, the plain mic.
-        if !rawMic {
-            let v = VoiceMic { [weak self] buffer, time in
+        func mic(_ processed: Bool) -> VoiceMic {
+            VoiceMic(processed: processed) { [weak self] buffer, time in
                 guard let self else { return }
                 self.queue.async { self.me.write(buffer, at: time) }
             }
+        }
+        var why = ""
+        if !rawMic {
+            let v = mic(true)
             do { try v.start(); voiceMic = v; micMode = "voice processing (the call's sound is removed)" }
-            catch { micMode = "plain (voice processing didn't start: \(error.localizedDescription))" }
-        } else {
-            micMode = "plain (as asked)"
+            catch { why = " (voice processing didn't start: \(error.localizedDescription))" }
+        }
+        if voiceMic == nil {
+            // plain mic through the same path; ScreenCaptureKit's own mic comes back empty while another
+            // recorder has voice processing on, so that's only the last resort
+            let v = mic(false)
+            do { try v.start(); voiceMic = v; micMode = "plain" + (rawMic ? " (as asked)" : why) }
+            catch { micMode = "plain, through screen capture" + why }
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else { throw MurifloraError("No display found for ScreenCaptureKit.") }
@@ -182,13 +191,17 @@ final class VoiceMic {
     private let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
 
-    init(deliver: @escaping (AVAudioPCMBuffer, Double) -> Void) { self.deliver = deliver }
+    private let processed: Bool
+
+    init(processed: Bool = true, deliver: @escaping (AVAudioPCMBuffer, Double) -> Void) { self.processed = processed; self.deliver = deliver }
 
     func start() throws {
         let input = engine.inputNode
-        try input.setVoiceProcessingEnabled(true)
-        // don't turn other apps (Zoom) down while we listen
-        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        if processed {
+            try input.setVoiceProcessingEnabled(true)
+            // don't turn other apps (Zoom) down while we listen
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         try tap()
         engine.prepare()
         try engine.start()
@@ -201,7 +214,8 @@ final class VoiceMic {
         }
     }
 
-    /// Voice processing hands over several channels; the first is the processed voice.
+    /// Voice processing hands over several channels; the first is the processed voice (and the plain mic's first
+    /// channel is the mic).
     private func tap() throws {
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)

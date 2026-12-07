@@ -77,7 +77,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         lastLiveStamp = stamp ?? .distantPast
         let lines = stamp == nil ? [] : (try? Data(contentsOf: url))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["lines"] ?? []
-        send("partial", ["lines": core.paused ? [] : lines])
+        send("partial", ["lines": lines])
     }
 
     static var cliPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/muriflora-cli").path }

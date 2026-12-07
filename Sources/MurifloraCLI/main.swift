@@ -267,8 +267,7 @@ func record() async {
     func setPaused(_ p: Bool) {
         guard paused.get() != p else { return }
         paused.set(p)
-        recorder.setPaused(p)
-        lines.clearLive()
+        recorder.setPaused(p)   // words already heard still finish and stay on screen
         let t = now()
         log.append(Entry(id: "meta-\(p ? "pause" : "unpause")-\(Int(t * 1000))", kind: .meta, t: t, text: p ? "paused" : "unpaused"))
         RecordingState.write(dir, segment: segment, paused: p)
@@ -291,6 +290,13 @@ func record() async {
             print(result.line)
         }
     }
+    // your words become lines on their own clock, not the Zoom poll's: with no meeting window to read, the poll
+    // never runs, and they'd stay "being said" forever
+    let flushQueue = DispatchQueue(label: "flush-mine")
+    let flusher = DispatchSource.makeTimerSource(queue: flushQueue)
+    flusher.schedule(deadline: .now() + 0.5, repeating: 0.5)
+    flusher.setEventHandler { lines.flushMine(); lines.writeLive() }
+    flusher.resume()
     // times count from the meeting's start (a resumed recording starts `offset` seconds in)
     let poll = startSpeakerPoll(sessionStart: recorder.sessionStart - offset) { entry, changed in
         if let data = try? encoder.encode(entry) {
@@ -298,8 +304,6 @@ func record() async {
             timelineFile.write(Data("\n".utf8))
         }
         lines.addTimeline(entry)
-        lines.flushMine()
-        if !paused.get() { lines.writeLive() }
         if changed { print(String(format: "[%7.1fs] ", entry.t) + describe(entry.reading)) }
         tick += 1
         if tick == 30, recorder.me.seconds == 0 {
@@ -334,6 +338,7 @@ func record() async {
     await waitForCtrlC()
     autoStop?.cancel()
     poll.cancel()
+    flusher.cancel(); flushQueue.sync {}
     lines.clearLive()
     try? await Task.sleep(for: .milliseconds(700))
     await recorder.stop()
