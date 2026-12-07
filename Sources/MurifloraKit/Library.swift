@@ -66,6 +66,49 @@ public struct Settings: Codable, Equatable, Sendable {
         return Array(out.prefix(10))
     }
 
+    /// Clean up each transcript and write notes with an AI assistant when a meeting ends. Off by default: it
+    /// uses the assistant's tokens and sends the whole transcript to the assistant's company.
+    public var aiEnabled: Bool = false
+    /// Which assistant does it.
+    public var aiProvider: AIProvider = .claude
+    /// Product names, people and jargon, with what they mean, so the clean-up spells and hears them right.
+    public var vocabulary: [Term] = []
+    /// Words you corrected in a transcript and asked Muriflora to remember ("Ford" → "forward").
+    public var learned: [WordFix] = []
+
+    public struct Term: Codable, Equatable, Sendable {
+        public var term: String
+        public var meaning: String
+        public init(term: String, meaning: String = "") { self.term = term; self.meaning = meaning }
+    }
+
+    /// "Lead Docket — our intake CRM" lines, one term per line, as typed on the settings page.
+    public static func parseTerms(_ text: String) -> [Term] {
+        var seen = Set<String>()
+        return text.split(separator: "\n").compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { return nil }
+            // the first separator wins: "Term — meaning", "Term – meaning", "Term - meaning" or "Term: meaning"
+            let cut = ["—", " – ", " - ", ":"].compactMap { line.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+            let term = (cut.map { String(line[..<$0.lowerBound]) } ?? line).trimmingCharacters(in: .whitespaces)
+            let meaning = cut.map { String(line[$0.upperBound...]).trimmingCharacters(in: .whitespaces) } ?? ""
+            guard !term.isEmpty, term.count <= 80, seen.insert(term.lowercased()).inserted else { return nil }
+            return Term(term: term, meaning: String(meaning.prefix(300)))
+        }.prefix(500).map { $0 }
+    }
+    public static func termsText(_ terms: [Term]) -> String {
+        terms.map { $0.meaning.isEmpty ? $0.term : "\($0.term) — \($0.meaning)" }.joined(separator: "\n")
+    }
+
+    /// Adds a remembered correction (newest wins for the same heard words).
+    public mutating func learn(_ fix: WordFix) {
+        let from = fix.from.trimmingCharacters(in: .whitespacesAndNewlines), to = fix.to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !from.isEmpty, !to.isEmpty, from.lowercased() != to.lowercased() else { return }
+        learned.removeAll { $0.from.lowercased() == from.lowercased() }
+        learned.append(WordFix(from: from, to: to))
+        if learned.count > 500 { learned.removeFirst(learned.count - 500) }
+    }
+
     public init() {}
 
     public static func load() -> Settings {
@@ -97,6 +140,10 @@ public struct Settings: Codable, Equatable, Sendable {
         noticeText = (try? c.decode(String.self, forKey: .noticeText)) ?? d.noticeText
         assistantAccess = (try? c.decode(Bool.self, forKey: .assistantAccess)) ?? d.assistantAccess
         nicknames = (try? c.decode([String].self, forKey: .nicknames)) ?? d.nicknames
+        aiEnabled = (try? c.decode(Bool.self, forKey: .aiEnabled)) ?? d.aiEnabled
+        aiProvider = (try? c.decode(AIProvider.self, forKey: .aiProvider)) ?? d.aiProvider
+        vocabulary = (try? c.decode([Term].self, forKey: .vocabulary)) ?? d.vocabulary
+        learned = (try? c.decode([WordFix].self, forKey: .learned)) ?? d.learned
         if noticeText == "📝 Muriflora is transcribing this meeting for my notes." { noticeText = d.noticeText }   // the 0.4 note
     }
 }

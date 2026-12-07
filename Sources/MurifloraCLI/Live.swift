@@ -23,9 +23,11 @@ final class LiveTranscriber: @unchecked Sendable {
         (input, cont) = AsyncStream<AnalyzerInput>.makeStream()
     }
 
-    /// onWords gets finished words; onPartial the words still being spoken (empty when they've been finished).
+    /// onWords gets finished words; onPartial the words still being spoken (empty when they've been finished);
+    /// onFinalized how far into the track (seconds) every result is final.
     static func start(track: String, onWords: @escaping @Sendable ([Word]) -> Void,
-                      onPartial: @escaping @Sendable ([Word]) -> Void = { _ in }) async throws -> LiveTranscriber {
+                      onPartial: @escaping @Sendable ([Word]) -> Void = { _ in },
+                      onFinalized: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> LiveTranscriber {
         let module = Transcriber.makeModule(live: true)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw MurifloraError("No audio format for the speech model.")
@@ -40,6 +42,8 @@ final class LiveTranscriber: @unchecked Sendable {
                     guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
                     words.append(Word(text: text, start: range.start.seconds, end: range.end.seconds))
                 }
+                let done = result.resultsFinalizationTime.seconds
+                if done.isFinite { onFinalized(done) }
                 if result.isFinal {
                     onPartial([])
                     if !words.isEmpty { onWords(words) }
@@ -116,15 +120,20 @@ final class LiveLines: @unchecked Sendable {
     private var lastLiveWrite = Date.distantPast
     private var liveWritten = false
 
-    init(log: EventLog, liveURL: URL? = nil) { self.log = log; self.liveURL = liveURL }
+    /// The clock mic words wait by. The simulator (`muriflora-cli simulate`) runs it on audio time.
+    let clock: () -> Date
+
+    init(log: EventLog, liveURL: URL? = nil, clock: @escaping () -> Date = Date.init) {
+        self.log = log; self.liveURL = liveURL; self.clock = clock
+    }
 
     /// The words a track is still hearing (empty once they're final).
     func partial(_ words: [Word], track: String) {
         lock.lock()
         // silence can come back as a lone "." that never settles: only words count
         let real = words.contains { $0.text.contains { $0.isLetter || $0.isNumber } }
-        partials[track] = real ? (words, Date()) : nil
-        let due = Date().timeIntervalSince(lastLiveWrite) > 0.2
+        partials[track] = real ? (words, clock()) : nil
+        let due = clock().timeIntervalSince(lastLiveWrite) > 0.2
         lock.unlock()
         if due { writeLive() }
     }
@@ -134,16 +143,16 @@ final class LiveLines: @unchecked Sendable {
     func writeLive() {
         guard let liveURL else { return }
         lock.lock()
-        lastLiveWrite = Date()
+        lastLiveWrite = clock()
         // a guess the engine stopped updating without finishing it is stale
-        partials = partials.filter { Date().timeIntervalSince($0.value.at) < 8 }
+        partials = partials.filter { clock().timeIntervalSince($0.value.at) < 8 }
         let merger = Merger(timeline: timeline)
         var out: [[String: Any]] = []
         func join(_ w: [Word]) -> String { w.map(\.text).joined().trimmingCharacters(in: .whitespaces) }
         if let p = partials["them"], let first = p.words.first {
             out.append(["track": "them", "who": merger.speaker(at: first.start), "t": first.start, "text": join(p.words)])
         }
-        let zoomBusy = partials["them"].map { Date().timeIntervalSince($0.at) < 1.5 } ?? false
+        let zoomBusy = partials["them"].map { clock().timeIntervalSince($0.at) < 1.5 } ?? false
         if !zoomBusy {
             let waiting = Merger.dropEcho(me: pendingMe.flatMap(\.words), them: themWords)
             let hearing = partials["me"]?.words ?? []
@@ -169,29 +178,64 @@ final class LiveLines: @unchecked Sendable {
 
     private var themWords: [Word] = []
     private var pendingMe: [(arrived: Date, words: [Word])] = []
+    /// Mic words already written (the last few seconds' worth), for the next echo check. Only flushMine touches it.
+    private var recentMe: [Word] = []
+    /// How far (seconds of meeting time) Zoom's recognizer has finished everything, and how far its audio has been
+    /// fed to it, and when it was last fed.
+    private var themFinal = -Double.infinity, themFed = -Double.infinity
+    private var themFedAt = Date.distantPast
 
-    /// Zoom-track words are written at once; mic words wait a few seconds, until Zoom's words for the same moment
-    /// are in, so room echo can be dropped (see Merger.dropEcho).
+    func finalized(track: String, through t: Double) {
+        guard track == "them" else { return }
+        lock.lock(); themFinal = max(themFinal, t); lock.unlock()
+    }
+
+    func fed(track: String, through t: Double) {
+        guard track == "them" else { return }
+        lock.lock(); themFed = max(themFed, t); themFedAt = clock(); lock.unlock()
+    }
+
+    /// Zoom-track words are written at once; mic words wait until Zoom's recognizer has finished the same moment,
+    /// so room echo can be dropped (see Merger.dropEcho). A fixed wait wasn't enough: Zoom's engine can take 10 s
+    /// or more to finish a long sentence, and an echo let through before then showed up under your name too.
     func words(_ words: [Word], track: String) {
         lock.lock()
-        if track == "me" { pendingMe.append((Date(), words)); lock.unlock(); return }
+        if track == "me" { pendingMe.append((clock(), words)); lock.unlock(); return }
         themWords.append(contentsOf: words)
         let merger = Merger(timeline: timeline)
         lock.unlock()
         emit(merger.merge(me: [], them: words), track: "them")
     }
 
-    /// Writes mic words that have waited long enough (all of them when `all`).
+    /// Whether Zoom's words for the moment mic words end at `end` are all in. Call with the lock held.
+    private func zoomCaughtUp(to end: Double, arrived: Date) -> Bool {
+        let now = clock()
+        let waited = now.timeIntervalSince(arrived)
+        if waited > 30 { return true }                 // never hold your words longer than this
+        if themFinal >= end + 0.3 { return true }      // Zoom's recognizer has finished past them
+        // Zoom's recognizer is still on something that began before these words ended: its words aren't in yet
+        if let p = partials["them"], now.timeIntervalSince(p.at) < 8, let s = p.words.first?.start, s < end + 0.5 { return false }
+        // nothing pending on Zoom's side: it was quiet then (it sends no audio while no one talks)
+        let zoomQuiet = now.timeIntervalSince(themFedAt) > 2
+        return waited > 1.5 && (zoomQuiet || themFed >= end + 4)
+    }
+
+    /// Writes mic words whose echo check can be made (all of them when `all`), in order.
     func flushMine(all: Bool = false) {
         lock.lock()
-        let cutoff = Date().addingTimeInterval(-6)
-        let ready = pendingMe.filter { all || $0.arrived < cutoff }
-        pendingMe.removeFirst(ready.count)
+        let count = all ? pendingMe.count
+            : (pendingMe.firstIndex { !zoomCaughtUp(to: $0.words.last?.end ?? 0, arrived: $0.arrived) } ?? pendingMe.count)
+        let ready = Array(pendingMe.prefix(count))
+        pendingMe.removeFirst(count)
         let them = themWords
         let merger = Merger(timeline: timeline)
         lock.unlock()
         for batch in ready {
-            let kept = Merger.dropEcho(me: batch.words, them: them)
+            // judged with the mic's words just before: an echo burst can span two of the engine's results
+            let before = recentMe.filter { $0.end > (batch.words.first?.start ?? 0) - 5 }
+            let mask = Merger.echoMask(me: before + batch.words, them: them).suffix(batch.words.count)
+            let kept = zip(batch.words, mask).filter { !$0.1 }.map(\.0)
+            recentMe = before + batch.words
             emit(merger.merge(me: kept, them: []), track: "me")
         }
     }

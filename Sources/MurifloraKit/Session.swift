@@ -42,6 +42,27 @@ public struct Edits: Codable, Equatable, Sendable {
     public init() {}
 }
 
+/// One word or phrase the cleanup pass changed: what speech-to-text heard, and what was meant.
+public struct WordFix: Codable, Equatable, Sendable {
+    public var from: String
+    public var to: String
+    public init(from: String, to: String) { self.from = from; self.to = to }
+}
+
+/// cleanup.json: Claude's fixes for misheard words, kept apart from the recording and from your edits.
+/// The recorded text in events.jsonl is never changed, and your own edit of a line wins over a fix.
+public struct Cleanup: Codable, Equatable, Sendable {
+    public struct Line: Codable, Equatable, Sendable {
+        /// the recorded text this was made from: a fix is dropped if the line was re-transcribed since
+        public var heard: String
+        public var text: String
+        public var fixes: [WordFix]
+        public init(heard: String, text: String, fixes: [WordFix]) { self.heard = heard; self.text = text; self.fixes = fixes }
+    }
+    public var entries: [String: Line] = [:]
+    public init() {}
+}
+
 public enum TranscriptView: String, CaseIterable, Identifiable, Sendable {
     case transcript = "Transcript"
     case withChat = "Transcript + chat"
@@ -71,6 +92,7 @@ public struct Session: Sendable {
     public var id: String { dir.lastPathComponent }
     public var entries: [Entry] = []
     public var edits = Edits()
+    public var cleanup = Cleanup()
 
     public init(dir: URL) {
         self.dir = dir
@@ -79,11 +101,20 @@ public struct Session: Sendable {
 
     public var eventsURL: URL { dir.appendingPathComponent("events.jsonl") }
     public var editsURL: URL { dir.appendingPathComponent("edits.json") }
+    public var cleanupURL: URL { dir.appendingPathComponent("cleanup.json") }
 
     public mutating func reload() {
         entries = Session.readEvents(eventsURL)
         if entries.isEmpty { entries = Session.importLegacy(dir.appendingPathComponent("transcript.md")) }
         if let d = try? Data(contentsOf: editsURL), let e = try? JSONDecoder.muriflora.decode(Edits.self, from: d) { edits = e }
+        cleanup = Cleanup()
+        if let d = try? Data(contentsOf: cleanupURL), let c = try? JSONDecoder.muriflora.decode(Cleanup.self, from: d) { cleanup = c }
+    }
+
+    /// The cleanup pass's fixes for a line, if they still apply (the line wasn't re-transcribed or edited by you).
+    public func fixes(_ e: Entry) -> Cleanup.Line? {
+        guard let c = cleanup.entries[e.id], c.heard == e.text, edits.entries[e.id]?.text == nil else { return nil }
+        return c
     }
 
     public static func readEvents(_ url: URL) -> [Entry] {
@@ -150,6 +181,7 @@ public struct Session: Sendable {
         entries.compactMap { e in
             guard view.shows(e.kind), e.kind != .meta || Session.metaNote(e) != nil else { return nil }
             var e = e
+            if let c = fixes(e) { e.text = c.text }
             if let ed = edits.entries[e.id] {
                 if ed.deleted == true && !includeDeleted { return nil }
                 if let t = ed.text { e.text = t }
@@ -240,6 +272,66 @@ public struct Session: Sendable {
     }
 
     public var summary: String? { try? String(contentsOf: dir.appendingPathComponent("summary.md"), encoding: .utf8) }
+
+    /// The notes without their "# Notes: title" heading.
+    public var notesBody: String? {
+        guard let s = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
+        let body = lines.first?.hasPrefix("# ") == true ? lines.dropFirst().joined(separator: "\n") : s
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// For a meeting without notes: the start, the end and evenly spread lines between, about `words` words in
+    /// all, each with its time and speaker, so an assistant can tell what it was about without the whole thing.
+    public func excerpt(words cap: Int = 500) -> String {
+        let lines = visible(.transcript).filter { $0.kind == .speech && !($0.text ?? "").isEmpty }
+        let count = { (e: Entry) in (e.text ?? "").split(separator: " ").count }
+        let total = lines.map(count).reduce(0, +)
+        let show = { (e: Entry) in "[\(Session.stamp(e.t))] \(e.who ?? "Unknown speaker"): \(e.text ?? "")" }
+        if total <= cap { return lines.map(show).joined(separator: "\n") }
+        // about 15% from the start, 10% from the end, the rest spread through the middle (meetings open and
+        // close with small talk); a long line in the middle is cut to its first 40 words
+        var clipped = Set<Int>()
+        var pick = Set<Int>(), used = 0
+        func take(_ i: Int, budget: Int) -> Bool {
+            guard !pick.contains(i) else { return true }
+            let n = count(lines[i])
+            guard used + n <= budget || used == 0 else { return false }
+            pick.insert(i); used += n; return true
+        }
+        var i = 0
+        while i < lines.count, used < cap * 15 / 100, take(i, budget: cap * 15 / 100) { i += 1 }
+        let afterStart = i
+        var j = lines.count - 1, endUsed = 0
+        let startUsed = used
+        while j >= afterStart, endUsed < cap / 10 {
+            let n = count(lines[j]); if endUsed + n > cap / 10 && endUsed > 0 { break }
+            pick.insert(j); endUsed += n; used += n; j -= 1
+        }
+        let middle = Array(afterStart...max(afterStart, j)).filter { $0 < lines.count && !pick.contains($0) }
+        if !middle.isEmpty {
+            // split the middle into even stretches and take the fullest line of each that fits: short replies
+            // ("Yeah.") say little about what a meeting was about
+            let left = max(0, cap - startUsed - endUsed)
+            let buckets = max(1, min(middle.count, left / 36))
+            for k in 0..<buckets {
+                let part = middle[(k * middle.count / buckets)..<((k + 1) * middle.count / buckets)]
+                guard let best = part.max(by: { count(lines[$0]) < count(lines[$1]) }), count(lines[best]) >= 4 else { continue }
+                let n = min(40, count(lines[best]))
+                guard used + n <= cap else { break }
+                pick.insert(best); used += n
+                if count(lines[best]) > 40 { clipped.insert(best) }
+            }
+        }
+        var out: [String] = [], last = -1
+        for k in pick.sorted() {
+            if last >= 0 && k != last + 1 { out.append("…") }
+            var e = lines[k]
+            if clipped.contains(k) { e.text = (e.text ?? "").split(separator: " ").prefix(40).joined(separator: " ") + " …" }
+            out.append(show(e)); last = k
+        }
+        return out.joined(separator: "\n")
+    }
 }
 
 /// Appends entries to events.jsonl from any thread.

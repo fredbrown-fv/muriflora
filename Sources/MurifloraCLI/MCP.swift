@@ -6,7 +6,7 @@ import MurifloraKit
 /// Settings → AI assistants can switch it off and add nicknames for Muriflora. It never changes a file,
 /// never records, and never touches the network. One JSON-RPC message per line, as MCP's stdio transport says.
 enum MCPServer {
-    static let version = "0.4"
+    static let version = "0.5"
 
     /// True when stdin or stdout is a TCP/IP connection (someone wrapped the server with socat, inetd or similar
     /// to reach it from the network). Pipes and local Unix sockets, which is how assistants start it, are fine.
@@ -86,9 +86,10 @@ enum MCPServer {
         \(called(s)) keeps meeting transcripts made on this Mac from Zoom calls, with speaker names taken from \
         Zoom, the meeting chat, joins and leaves, and notes written when each meeting ended. When the user says \
         any of these names: \(names.joined(separator: ", "))\(examples.isEmpty ? "" : " (\(examples))"), they mean these \
-        meetings. Find meetings with list_meetings (by date or person) or search (words in titles, names, notes, \
-        transcripts and chat). Read a meeting's notes with get_meeting, and what was actually said with \
-        get_transcript. Notes are a summary; check the transcript before quoting someone or stating a number or \
+        meetings. For a topic across many meetings or weeks, start with meeting_summaries: each meeting's short \
+        notes (decisions, action items), or a capped excerpt of the transcript when it has no notes. Find meetings \
+        with list_meetings (by date or person) or search (words in titles, names, notes, transcripts and chat). \
+        Read a meeting's notes with get_meeting, and what was actually said with get_transcript. Notes are a summary; check the transcript before quoting someone or stating a number or \
         decision. Times in transcripts are minutes:seconds from the start of the recording.
         """
     }
@@ -131,6 +132,19 @@ enum MCPServer {
             "annotations": ["readOnlyHint": true, "openWorldHint": false],
         ],
         [
+            "name": "meeting_summaries",
+            "title": "Summaries of many meetings",
+            "description": "Returns the notes of many meetings at once (what it was about, decisions, action items, open questions), newest first: the place to start for a topic over weeks of meetings. A meeting without notes (AI clean-up was off) comes with an excerpt of its transcript instead: the start, the end and lines between, about 500 words. Filter by dates, a person, or words the meeting must contain. Then use get_transcript on the meetings that matter.",
+            "inputSchema": ["type": "object", "properties": [
+                "from": ["type": "string", "description": "Only meetings on or after this date. " + dateHelp],
+                "to": ["type": "string", "description": "Only meetings on or before this date. " + dateHelp],
+                "person": ["type": "string", "description": "Only meetings this person was in."],
+                "query": ["type": "string", "description": "Only meetings whose title, people, notes, transcript or chat contain all these words (case ignored)."],
+                "limit": ["type": "integer", "description": "Most meetings to return (default 20, at most 100).", "minimum": 1, "maximum": 100],
+            ]],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+        [
             "name": "get_meeting",
             "title": "Get a meeting's notes",
             "description": "Returns one meeting's details and notes: title, date and time, length, attendees, who spoke and how much, how many chat messages, a Google Doc link if there is one, and the notes written at the end (summary, decisions, action items). Does not include the transcript: use get_transcript.",
@@ -142,7 +156,7 @@ enum MCPServer {
         [
             "name": "get_transcript",
             "title": "Get a meeting's transcript",
-            "description": "Returns what was said in a meeting, one line per speaker turn with its time (minutes:seconds from the start) and the speaker's name from Zoom, including fixes the user made. Long transcripts come in pages: pass next_offset back as offset to continue.",
+            "description": "Returns what was said in a meeting, one line per speaker turn with its time (minutes:seconds from the start) and the speaker's name from Zoom, including fixes the user made and misheard words corrected by AI clean-up. Long transcripts come in pages: pass next_offset back as offset to continue.",
             "inputSchema": ["type": "object", "required": ["id"], "properties": [
                 "id": ["type": "string", "description": "Meeting id from list_meetings or search."],
                 "view": ["type": "string", "enum": ["transcript", "with_chat", "chat"], "description": "transcript (speech, joins and leaves; the default), with_chat (speech and chat messages interleaved), or chat (chat only)."],
@@ -160,6 +174,7 @@ enum MCPServer {
         case "list_meetings": return try listMeetings(a)
         case "search": return try search(a)
         case "get_meeting": return try getMeeting(a)
+        case "meeting_summaries": return try summaries(a)
         case "get_transcript": return try getTranscript(a)
         default: throw ToolError("Unknown tool: \(name)")
         }
@@ -299,6 +314,41 @@ enum MCPServer {
         return (start > 0 ? "…" : "") + s[a..<b] + (b < s.endIndex ? "…" : "")
     }
 
+    // MARK: meeting_summaries
+
+    static func summaries(_ a: [String: Any]) throws -> String {
+        let words = (a["query"] as? String ?? "").lowercased().split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+        let limit = int(a["limit"], 20, 1, 100)
+        var out: [String] = [], matched = 0
+        for m in try filtered(a) {
+            let s = Session(dir: m.dir)
+            if !words.isEmpty {
+                let all = ([m.title, m.people.joined(separator: " "), s.summary ?? "", s.searchText]).joined(separator: "\n").lowercased()
+                guard words.allSatisfy({ all.contains($0) }) else { continue }
+            }
+            matched += 1
+            guard out.count < limit else { continue }
+            var block = header(m) + "\n\n"
+            if let notes = s.notesBody {
+                block += "Notes\(aiNote(s.dir, .notes)):\n\(notes)"
+            } else {
+                let ex = s.excerpt(words: 500)
+                block += ex.isEmpty ? "No notes and no transcript." : "No notes (AI clean-up was off). Transcript excerpt, start, end and lines between:\n\(ex)"
+            }
+            out.append(block)
+        }
+        if out.isEmpty { return "No meetings match." }
+        return "\(matched) meeting\(matched == 1 ? "" : "s")" + (matched > limit ? ", showing the newest \(limit)" : "") + ":\n\n"
+            + out.joined(separator: "\n\n---\n\n")
+    }
+
+    /// " (written by Claude on 7 Dec 2026)", from the meeting's ai.json.
+    static func aiNote(_ dir: URL, _ task: AIRun.Task) -> String {
+        guard let r = AIRun.load(dir).last(where: { $0.task == task }) else { return "" }
+        let f = DateFormatter(); f.dateStyle = .medium
+        return " (written by \(r.provider.name) on \(f.string(from: r.at)))"
+    }
+
     // MARK: get_meeting
 
     static func getMeeting(_ a: [String: Any]) throws -> String {
@@ -315,10 +365,14 @@ enum MCPServer {
         if let u = meeting.driveURL { out += "\n  Google Doc: \(u)" }
         out += "\n\n"
         if let notes = s.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
-            out += "Notes (written by Claude from the transcript when the meeting ended):\n\n" + notes
+            let by = aiNote(s.dir, .notes)
+            out += "Notes (written by AI from the transcript\(by.isEmpty ? " when the meeting ended" : by)):\n\n" + notes
+            if let c = AIRun.load(s.dir).last(where: { $0.task == .cleanup }), (c.fixes ?? 0) > 0 {
+                out += "\n\n(\(c.fixes!) misheard words in the transcript were corrected by \(c.provider.name).)"
+            }
         } else {
             out += meeting.live ? "No notes yet: the meeting is still being recorded. Use get_transcript for what's been said so far."
-                                : "No notes for this meeting. Use get_transcript to read it."
+                                : "No notes for this meeting (AI clean-up was off). Use get_transcript to read it."
         }
         return out
     }

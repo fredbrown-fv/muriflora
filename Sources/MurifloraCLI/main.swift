@@ -30,9 +30,23 @@ usage: muriflora-cli <command> [options]
   record --continue SESSION_DIR
                             Resume an interrupted recording into the same meeting
   finish SESSION_DIR        Write transcript.md and notes from a session's live log
-  summarize SESSION_DIR     Re-write summary.md from a session's transcript (with your edits)
+  summarize SESSION_DIR [--ai NAME]
+                            Re-write summary.md from a session's transcript (with your edits)
+  cleanup SESSION_DIR [--list] [--undo] [--ai NAME]
+                            Fix misheard words ("Ford" → "forward") with AI, then re-write transcript.md
+                            (--list: show the fixes; --undo: drop them)
+  ai                        Which AI assistants are on this Mac, and the AI clean-up setting
+
+  With AI clean-up on (Settings → AI clean-up), each meeting's transcript is checked for misheard words and
+  notes are written when it ends (skip with --no-summary or --no-cleanup). --ai claude|codex|gemini picks the
+  assistant for one command. AI use (which, when, tokens) is kept in the meeting's ai.json.
   notice [--check]          Post the "this meeting is being transcribed" note in Zoom's chat now
                             (--check: only report whether the chat already has one)
+  scenario OUT_DIR [--script FILE] [--echo 0.3] [--seed N]
+                            Make a test meeting from a script with macOS voices (see tools/transcript-test)
+  simulate DIR [--segment N] [--from S] [--seconds N] [--speed 4] [--out NAME]
+                            Play a meeting's audio through live transcription, as during the call (DIR/NAME)
+  score DIR [--sim NAME]    Echo duplicates, and against truth.json: word errors and wrong names
   mcp                       Read-only MCP server (stdio) so Claude can list, search and read your meetings
 
 Notes use the Claude Code CLI (`claude -p`) and your existing Claude sign-in.
@@ -213,9 +227,13 @@ func record() async {
         let me = try await LiveTranscriber.start(track: "me", onWords: { lines.words(shift($0), track: "me") },
                                                  onPartial: { lines.partial(shift($0), track: "me") })
         let them = try await LiveTranscriber.start(track: "them", onWords: { lines.words(shift($0), track: "them") },
-                                                   onPartial: { lines.partial(shift($0), track: "them") })
+                                                   onPartial: { lines.partial(shift($0), track: "them") },
+                                                   onFinalized: { [offset] in lines.finalized(track: "them", through: $0 + offset) })
         recorder.me.onBuffer = { me.feed($0) }
-        recorder.them.onBuffer = { them.feed($0) }
+        recorder.them.onBuffer = { [weak recorder] in
+            them.feed($0)
+            if let r = recorder { lines.fed(track: "them", through: r.them.seconds + offset) }
+        }
         live = [me, them]
     } catch {
         print("(Live transcription unavailable: \(error.localizedDescription). The transcript will be written after the call.)")
@@ -223,8 +241,12 @@ func record() async {
     do { try await recorder.start(allAudio: flag("--all-audio")) } catch { fail("Couldn't start recording: \(error.localizedDescription)") }
 
     let timelineURL = dir.appendingPathComponent("timeline.jsonl")
-    FileManager.default.createFile(atPath: timelineURL.path, contents: nil)
+    // a resumed recording adds to the timeline: the earlier piece's speaker marks are still needed to re-transcribe it
+    if resuming == nil || !FileManager.default.fileExists(atPath: timelineURL.path) {
+        FileManager.default.createFile(atPath: timelineURL.path, contents: nil)
+    }
     let timelineFile = try! FileHandle(forWritingTo: timelineURL)
+    timelineFile.seekToEndOfFile()
     let encoder = JSONEncoder()
     print("● Recording to \(dir.path)")
     print("  Ctrl-C to stop and transcribe.\n")
@@ -360,13 +382,33 @@ enum RecordingState {
     static func clear(_ dir: URL) { try? FileManager.default.removeItem(at: dir.appendingPathComponent("recording.json")) }
 }
 
-/// Writes transcript.md / chat.md from the event log (plus any edits), then the notes.
+/// Writes transcript.md / chat.md from the event log (plus any edits). With AI clean-up on (Settings → AI
+/// clean-up, or --ai NAME), first fixes misheard words, then writes notes from the cleaned transcript.
 func finishSession(_ dir: URL) {
+    let ai = aiChoice(asked: false)
+    if let ai, !flag("--no-summary") && !flag("--no-cleanup") { cleanUp(dir, ai) }
     let session = Session(dir: dir)
     do { try session.writeExports() } catch { fail("Couldn't write the transcript: \(error.localizedDescription)") }
     let n = session.visible(.transcript).filter { $0.kind == .speech }.count
     print("✓ \(n) lines → \(dir.appendingPathComponent("transcript.md").path)")
-    if !flag("--no-summary") { summarize(dir) }
+    if flag("--no-summary") { return }
+    if let ai { summarize(dir, ai) }
+    else {
+        print("AI clean-up is off, so there are no notes and misheard words stay as heard. To turn it on: Muriflora → Settings → AI clean-up.")
+    }
+}
+
+/// The assistant to use: --ai NAME, else the one in Settings. When the command didn't ask for AI (the end of a
+/// meeting), nil unless AI clean-up is switched on.
+func aiChoice(asked: Bool) -> AIProvider? {
+    if let name = option("--ai") {
+        guard let p = AIProvider(rawValue: name.lowercased()) else {
+            fail("Unknown assistant “\(name)”: use \(AIProvider.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        return p
+    }
+    let s = Settings.load()
+    return asked || s.aiEnabled ? s.aiProvider : nil
 }
 
 /// Re-transcribes a saved session from its audio files, replacing the speech lines (chat and joins stay).
@@ -410,20 +452,37 @@ func transcribe(_ dir: URL) async {
     finishSession(dir)
 }
 
-func summarize(_ dir: URL) {
+/// The pass for misheard words (cleanup.json). A failure leaves the transcript as recorded.
+func cleanUp(_ dir: URL, _ ai: AIProvider) {
+    guard Session(dir: dir).hasSpeech else { return }
+    print("Checking for misheard words with \(ai.name)…")
+    do {
+        let r = try Cleaner.clean(dir, provider: ai, settings: Settings.load())
+        try? AIRun.record(AIRun(task: .cleanup, provider: ai, at: Date(), usage: r.usage, fixes: r.fixes), in: dir)
+        let n = r.fixes
+        print("✓ \(n == 0 ? "No misheard words found" : "Fixed \(n) misheard word\(n == 1 ? "" : "s")") (originals kept in cleanup.json)\(tokens(r.usage))")
+    } catch {
+        fputs("Clean-up skipped (the transcript is unchanged): \(error.localizedDescription)\n", stderr)
+    }
+}
+
+func tokens(_ u: AIUsage) -> String { u.total.map { " · \($0.formatted()) tokens" } ?? "" }
+
+func summarize(_ dir: URL, _ ai: AIProvider) {
     let session = Session(dir: dir)
     guard session.hasSpeech else {
-        print("Transcript is empty: skipping the summary.")
+        print("Transcript is empty: skipping the notes.")
         return
     }
-    print("Writing notes with Claude…")
+    print("Writing notes with \(ai.name)…")
     do {
-        let notes = try Summarizer.summarize(transcript: session.markdown(.withChat), title: session.title)
+        let (notes, usage) = try Summarizer.summarize(transcript: session.markdown(.withChat), title: session.title, provider: ai, settings: Settings.load())
         let out = dir.appendingPathComponent("summary.md")
         try "# Notes: \(session.title)\n\n\(notes)\n".write(to: out, atomically: true, encoding: .utf8)
-        print("✓ Notes → \(out.path)")
+        try? AIRun.record(AIRun(task: .notes, provider: ai, at: Date(), usage: usage), in: dir)
+        print("✓ Notes → \(out.path)\(tokens(usage))")
     } catch {
-        fputs("Summary failed (the transcript is still saved): \(error.localizedDescription)\n", stderr)
+        fputs("Notes failed (the transcript is still saved): \(error.localizedDescription)\n", stderr)
     }
 }
 
@@ -467,6 +526,19 @@ func selfTest() {
     let echo = Merger.dropEcho(me: [Word(text: " doesn't", start: 3.2, end: 3.5), Word(text: " Right", start: 9, end: 9.3)],
                                them: [Word(text: "doesn't", start: 3.0, end: 3.3)])
     expect(echo.map(\.text) == [" Right"], "room echo of Zoom's audio dropped from the mic track")
+    func ws(_ text: String, _ at: Double) -> [Word] {
+        text.split(separator: " ").enumerated().map { Word(text: " " + $1, start: at + Double($0) * 0.3, end: at + Double($0) * 0.3 + 0.25) }
+    }
+    let heardDifferently = Merger.dropEcho(me: ws("we just continuing with the", 10) + ws("Sounds good to me", 20),
+                                           them: ws("we just continue where they", 9.9))
+    expect(heardDifferently.map(\.text).joined() == " Sounds good to me", "echo heard a little differently dropped, your own words kept: \(heardDifferently.map(\.text).joined())")
+    let talkingOver = Merger.dropEcho(me: ws("hold on that is not what I meant", 10), them: ws("so the plan for today", 10))
+    expect(talkingOver.count == 8, "talking over someone keeps your words")
+    let mid = Merger(timeline: [TimelineEntry(t: 0, reading: reading(["Ana Ruiz"])), TimelineEntry(t: 3.4, reading: reading(["Dana Lee"]))])
+    let phrase = [Word(text: "Yes.", start: 1.0, end: 1.3), Word(text: " Because", start: 1.5, end: 1.8),
+                  Word(text: " they", start: 1.8, end: 2.0), Word(text: " want", start: 2.0, end: 2.3),
+                  Word(text: " their", start: 2.3, end: 2.6), Word(text: " customers", start: 2.6, end: 3.2)]
+    expect(Set(mid.speakers(phrase).dropFirst()).count == 1, "a phrase isn't cut in two by a late speaker mark: \(mid.speakers(phrase))")
     var ct = ChatTracker()
     let m1 = ZoomChat.Message(sender: "Ana", text: "hi", clock: "3:14 PM"), m2 = ZoomChat.Message(sender: "Ana", text: "ok", clock: "3:15 PM")
     _ = ct.newMessages(in: [m1])
@@ -516,6 +588,17 @@ func selfTest() {
             expect(Versions.newer(a, than: b) && !Versions.newer(b, than: a), "versions: \(a) is newer than \(b)")
         }
         expect(!Versions.newer("0.7.0", than: "0.7.0"), "versions: same isn't newer")
+        expect(Cleaner.apply("Ford", "forward", to: "so we can move Ford with it") == "so we can move forward with it", "cleanup: a misheard word is fixed")
+        expect(Cleaner.apply("Ford", "forward", to: "Fordham is fine") == nil, "cleanup: only whole words")
+        expect(Cleaner.apply("we", "the whole sentence is now different", to: "we said") == nil, "cleanup: a long rewrite is refused")
+        expect(Settings.parseTerms("Lead Docket — our intake CRM\nLOIS: the AI assistant\nCall Capture - saves calls\nlead docket\n\nZoom").map(\.term) == ["Lead Docket", "LOIS", "Call Capture", "Zoom"], "ai: words to know, one per line, no repeats")
+        expect(Settings.parseTerms("LOIS: the AI assistant").first?.meaning == "the AI assistant", "ai: a term's meaning")
+        expect(AI.parseCodex("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[]\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":5}}").usage.total == 105, "ai: Codex's answer and tokens")
+        expect(AI.parseClaude("{\"result\":\"hi\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":10,\"output_tokens\":3}}").usage.total == 15, "ai: Claude's answer and tokens")
+        expect(AI.parseGemini("{\"response\":\"hi\",\"stats\":{\"models\":{\"gemini-x\":{\"tokens\":{\"prompt\":7,\"candidates\":2}}}}}").usage.total == 9, "ai: Gemini's answer and tokens")
+        var learnS = Settings(); learnS.learn(WordFix(from: "Ford", to: "forward")); learnS.learn(WordFix(from: "ford", to: "forward"))
+        expect(learnS.learned.count == 1, "ai: a remembered fix isn't kept twice")
+        expect((try? Cleaner.parse("```json\n[{\"line\": 2, \"from\": \"Ford\", \"to\": \"forward\"}]\n```"))?.first?.line == 2, "cleanup: reply in a code fence")
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)
@@ -587,8 +670,36 @@ case "livetest": // debug: stream an audio file through live transcription in 10
     }
     await live.finish()
     print("words: \(n)")
-case "words": // debug: word timings of an audio file, one per line
-    for w in (try? await Transcriber.transcribe(URL(fileURLWithPath: args[1]))) ?? [] { print(String(format: "%.2f\t%.2f\t", w.start, w.end) + w.text) }
+case "words": // debug: word timings of an audio file, one per line [--from S --seconds N] [--plain]
+    var url = URL(fileURLWithPath: args[1])
+    let from = Double(option("--from") ?? "0") ?? 0
+    if let n = option("--seconds").flatMap(Double.init) { url = try! Sim.clip(url, from: from, seconds: n) }
+    let ws = (try? await Transcriber.transcribe(url)) ?? []
+    if flag("--plain") { print(ws.map(\.text).joined()) }
+    else { for w in ws { print(String(format: "%.2f\t%.2f\t", w.start + from, w.end + from) + w.text) } }
+case "scenario":
+    guard args.count > 1 else { fail("usage: muriflora-cli scenario OUT_DIR [--script FILE]") }
+    let path = option("--script") ?? "tools/transcript-test/standup.txt"
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("no script at \(path)") }
+    do {
+        try Sim.scenario(script: Script(text), dir: URL(fileURLWithPath: args[1]),
+                         echo: Float(option("--echo") ?? "0.3") ?? 0.3, seed: UInt64(option("--seed") ?? "7") ?? 7)
+    } catch { fail("\(error)") }
+case "simulate":
+    guard args.count > 1 else { fail("usage: muriflora-cli simulate DIR") }
+    let dir = URL(fileURLWithPath: args[1])
+    let out = dir.appendingPathComponent(option("--out") ?? "sim")
+    do {
+        try await Sim.simulate(dir: dir, out: out, segment: Int(option("--segment") ?? "1") ?? 1,
+                               from: Double(option("--from") ?? "0") ?? 0, seconds: option("--seconds").flatMap(Double.init),
+                               speed: Double(option("--speed") ?? "4") ?? 4)
+    } catch { fail("\(error)") }
+    Score.run(dir: dir, events: out.appendingPathComponent("events.jsonl"))
+case "score":
+    guard args.count > 1 else { fail("usage: muriflora-cli score DIR [--sim NAME]") }
+    let dir = URL(fileURLWithPath: args[1])
+    Score.run(dir: dir, events: option("--sim").map { dir.appendingPathComponent($0).appendingPathComponent("events.jsonl") }
+              ?? dir.appendingPathComponent("events.jsonl"))
 case "border": await borderTest()
 case "watch": await watch()
 case "record": await record()
@@ -610,8 +721,31 @@ case "transcribe":
 case "finish": // write transcript and notes from the live log (e.g. after the recorder died)
     guard args.count > 1 else { fail("usage: muriflora-cli finish SESSION_DIR") }
     let d = URL(fileURLWithPath: args[1]); finishSession(d); RecordingState.clear(d)
+case "ai":
+    let s = Settings.load(), found = AIProvider.available()
+    print("AI clean-up: \(s.aiEnabled ? "on, with \(s.aiProvider.name)" : "off")")
+    for p in AIProvider.allCases {
+        print("  \(found[p] != nil ? "✓" : "✗") \(p.name.padding(toLength: 16, withPad: " ", startingAt: 0)) \(found[p] ?? p.installHint)")
+    }
+    print("  \(s.vocabulary.count) terms, \(s.learned.count) remembered corrections")
+case "cleanup":
+    guard args.count > 1 else { fail("usage: muriflora-cli cleanup SESSION_DIR [--list] [--undo]") }
+    let d = URL(fileURLWithPath: args[1])
+    if flag("--undo") {
+        try? FileManager.default.removeItem(at: Session(dir: d).cleanupURL)
+        print("✓ Fixes removed: the transcript shows what was heard")
+    } else if !flag("--list") {
+        cleanUp(d, aiChoice(asked: true)!)
+    }
+    let s = Session(dir: d)
+    for e in s.entries where e.kind == .speech {
+        guard let c = s.fixes(e) else { continue }
+        print("  \(Session.stamp(e.t))  " + c.fixes.map { "\($0.from) → \($0.to)" }.joined(separator: ", "))
+        if flag("--list") { print("      heard: \(c.heard)\n      now:   \(c.text)") }
+    }
+    do { try s.writeExports() } catch { fail("Couldn't write the transcript: \(error.localizedDescription)") }
 case "summarize":
     guard args.count > 1 else { fail("usage: muriflora-cli summarize SESSION_DIR") }
-    summarize(URL(fileURLWithPath: args[1]))
+    summarize(URL(fileURLWithPath: args[1]), aiChoice(asked: true)!)
 default: print(usage)
 }

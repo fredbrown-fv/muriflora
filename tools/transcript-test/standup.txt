@@ -1,0 +1,44 @@
+# A fast standup for testing who-said-what. `muriflora-cli scenario DIR --script this-file`
+# GAP | NAME | TEXT   GAP = seconds after the previous line ends (negative: talks over it)
+me Sam Rivera
+voice Sam Rivera = Ralph
+voice Ana Ruiz = Samantha
+voice Owen Hart = Daniel
+voice Dana Lee = Karen
+voice Ravi Shah = Rishi
+
+0.0 | Ana Ruiz | Good morning everyone. Let's get started, we have a lot to cover today.
+0.2 | Sam Rivera | Morning.
+0.1 | Owen Hart | Morning. I can go first if that works.
+0.3 | Ana Ruiz | Go ahead Owen.
+0.2 | Owen Hart | So the call logs were not showing up for customers without Lead Docket. That is fixed now, and I checked this morning.
+0.1 | Sam Rivera | Nice, thank you for jumping on that.
+0.2 | Dana Lee | Was that the same issue we saw on Friday?
+0.1 | Owen Hart | Yes, same one. The retry process was already there, the calls just never got put into the outbox.
+0.0 | Sam Rivera | So do we need to backfill the missing calls?
+0.2 | Owen Hart | No, those were only test calls, so we can move forward without a backfill.
+0.3 | Ana Ruiz | Great. Dana, you're next.
+0.1 | Dana Lee | Thanks. I had a call with a customer this morning about a workflow with two agents.
+0.0 | Dana Lee | The first agent is a front door agent. It gets the name, the phone number and the email, then it forwards the call to their intake line.
+0.2 | Sam Rivera | It's like a rollover.
+0.1 | Dana Lee | Exactly, it's a rollover. If nobody answers after twelve seconds, it forwards to the second agent.
+-0.4 | Owen Hart | And the second agent asks all the questions again?
+0.1 | Dana Lee | Right, and that's the problem. It shouldn't ask for the name and phone number a second time.
+0.3 | Ana Ruiz | Before we move on, I want to explain why this matters. The customer told me that most of their callers hang up when they are asked the same questions twice, and they lose those leads, so the second agent has to pick up exactly where the first agent left off, without starting the whole intake over again from the beginning.
+-1.5 | Sam Rivera | Right.
+0.0 | Ana Ruiz | And if we can't do that with what we have today, I would rather know now, so I can set expectations with them before the renewal conversation next month.
+0.0 | Sam Rivera | It doesn't have to be conversation memory. We can look up what Lead Docket already has.
+0.1 | Owen Hart | It doesn't have to be conversation memory, I agree. We query Lead Docket when the call comes in.
+0.3 | Ana Ruiz | Let's make a ticket for that and move forward.
+join Ravi Shah
+1.0 | Ravi Shah | Sorry I'm late, my last meeting ran over.
+0.1 | Ana Ruiz | No problem Ravi. We're doing updates, you can go after Sam.
+0.2 | Sam Rivera | Okay. For me, I'm working on the quota alerts, and I should have a merge request out today.
+0.1 | Ravi Shah | Quick question, does that include the test calls?
+0.0 | Sam Rivera | Yes. Test calls won't count against the customer's quota.
+0.2 | Ravi Shah | Perfect. Then for me, I'm still blocked on access to the dev environment.
+-0.3 | Dana Lee | I can help with that.
+0.1 | Ravi Shah | Thank you Dana. That's all from me.
+0.2 | Ana Ruiz | Okay, thanks everyone. Let's keep moving forward on these and talk tomorrow.
+0.1 | Sam Rivera | Thanks all.
+-0.2 | Owen Hart | Bye.

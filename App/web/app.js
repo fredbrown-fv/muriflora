@@ -141,6 +141,7 @@ function go(page, id) {
 }
 document.addEventListener("click", e => {
   const r = e.target.closest("[data-route]"); if (r) { e.preventDefault(); go(r.dataset.route); }
+  if (e.target.closest("[data-route-ai]")) { e.preventDefault(); ui.setCat = "ai"; go("settings"); }
   const o = e.target.closest("[data-open]"); if (o) { e.preventDefault(); go("meeting", o.dataset.open); }
   if (!e.target.closest("#pop") && !e.target.closest(".who")) hidePop();
 });
@@ -302,9 +303,10 @@ function renderMeeting(reset) {
       <h1 contenteditable="plaintext-only" spellcheck="false" id="title">${esc(m.title)}</h1>
       <div class="meta">${esc(day(started))} · ${esc(timeOf(started))} · ${m.minutes} min ${m.live ? ' · <span class="tag live">LIVE</span>' : ""}</div>
       <div class="people">${m.people.map(p => `<span class="person">${esc(p)}</span>`).join("")}</div>
+      ${aiInfoHTML(m)}
       <div class="actions">
         <button class="btn small" id="undoBtn" ${m.canUndo ? "" : "disabled"}>↶ Undo</button>
-        ${m.live ? "" : `<button class="btn small" id="notesBtn">✨ Rewrite notes</button>`}
+        ${m.live || !m.aiEnabled ? "" : `<button class="btn small" id="notesBtn">✨ Rewrite notes</button>`}
         ${m.drive ? `<button class="btn small" id="driveBtn">☁️ Open in Drive</button>` : ""}
         <button class="btn small" id="folderBtn">📁 Folder</button>
       </div>
@@ -327,6 +329,19 @@ function renderPartial() {
   el.innerHTML = lines.map(l => `<div class="line partial"><span class="time">${fmtTime(l.t)}</span>
     <div><span class="who" style="--sp:${speakerColor(l.who)}">${esc(l.who || "Unknown speaker")}</span><div class="text">${esc(l.text)}<span class="caret"></span></div></div><span></span></div>`).join("");
   if (ui.follow && atEnd) page.scrollTop = page.scrollHeight;
+}
+
+// Words the cleanup pass fixed get a dotted underline; hovering shows what speech-to-text heard.
+function withFixes(text, fixes) {
+  let html = esc(text), from = 0;  // fixes come in reading order: search after the last one, never inside it
+  for (const f of fixes) {
+    const to = esc(f.to), i = html.indexOf(to, from);
+    if (i < 0) continue;
+    const mark = `<span class="fixed" title="Heard “${esc(f.from)}”">${to}</span>`;
+    html = html.slice(0, i) + mark + html.slice(i + to.length);
+    from = i + mark.length;
+  }
+  return html;
 }
 
 function linesHTML(m) {
@@ -356,7 +371,7 @@ function linesHTML(m) {
     const chat = e.kind === "chat", unknown = !e.who || e.who === "Unknown speaker";
     const body = ui.editing === e.id
       ? `<textarea id="editBox">${esc(e.text)}</textarea><div class="editbar"><button class="btn primary small" data-save>Save</button><button class="btn ghost small" data-cancel>Cancel</button><span style="color:var(--muted);font-size:12px;align-self:center">⌘↩ to save · Esc to cancel</span></div>`
-      : `<div class="text" title="Double-click to edit">${esc(e.text)}</div>`;
+      : `<div class="text" title="Double-click to edit">${withFixes(e.text, e.parts.flatMap(p => p.fixes || []))}</div>`;
     html += `<div class="line ${chat ? "chat" : ""}" data-id="${esc(e.id)}" data-ids="${esc(ids)}">
       <span class="time">${chat ? esc(e.clock || fmtTime(e.t)) : fmtTime(e.t)}</span>
       <div>${chat ? '<span class="bubble">💬</span>' : ""}<button class="who ${unknown ? "unknown" : ""}" style="--sp:${speakerColor(e.who)}" data-who>${esc(e.who || "Unknown speaker")}</button>${body}</div>
@@ -368,7 +383,24 @@ function linesHTML(m) {
   return `<div class="lines">${html}</div>`;
 }
 
+// What AI did to this meeting, when, and how many tokens it used; or, with AI clean-up off, what that means.
+function aiInfoHTML(m) {
+  const runs = m.ai || [];
+  const when = iso => { const d = new Date(iso); return `${day(d)} ${timeOf(d)}`; };
+  const tok = r => r.tokens != null ? ` · ${Number(r.tokens).toLocaleString()} tokens` : "";
+  const what = r => r.task === "cleanup"
+    ? `Transcript cleaned up by ${esc(r.provider)}: ${r.fixes ? `${r.fixes} misheard word${r.fixes === 1 ? "" : "s"} fixed (underlined)` : "nothing to fix"}`
+    : `Notes written by ${esc(r.provider)}`;
+  if (runs.length) {
+    const total = runs.reduce((n, r) => n + (r.tokens || 0), 0);
+    return `<div class="aiinfo">✨ ${runs.map(r => `<span title="${esc([r.model, r.input != null ? `${r.input} in, ${r.output} out` : ""].filter(Boolean).join(" · "))}">${what(r)} · ${esc(when(r.at))}${tok(r)}</span>`).join("<br>")}${runs.length > 1 && total ? `<br><span class="muted">${total.toLocaleString()} tokens in all</span>` : ""}</div>`;
+  }
+  if (!m.aiEnabled && !m.live) return `<div class="aiinfo muted">AI clean-up is off: misheard words aren't fixed and there are no notes. <a href="#" data-route-ai>Turn it on in Settings</a></div>`;
+  return "";
+}
+
 function notesHTML(md) {
+  if (!md && !ui.meeting?.aiEnabled) return `<div class="notes"><p class="empty">No notes: AI clean-up is off. Turn it on in Settings → AI clean-up to get notes for meetings from then on.</p></div>`;
   if (!md) return `<div class="notes"><p class="empty">No notes yet. They're written when the meeting ends.</p></div>`;
   const out = []; let list = false;
   const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/_(.+?)_/g, "<i>$1</i>");
@@ -436,11 +468,40 @@ function wireMeeting(m) {
     });
   }
 }
+// The one short change in an edit ("Ford" → "forward"), or null for a bigger rewrite.
+function wordFix(before, after) {
+  const a = before.trim().split(/\s+/), b = after.trim().split(/\s+/);
+  let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let j = 0; while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const strip = w => w.join(" ").replace(/^[\s"“'(]+|[\s"”'),.!?;:]+$/g, "");
+  const from = strip(a.slice(i, a.length - j)), to = strip(b.slice(i, b.length - j));
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) return null;
+  if (from.split(" ").length > 4 || to.split(" ").length > 4) return null;
+  if ((ui.state.settings.learned || []).some(f => f.from.toLowerCase() === from.toLowerCase() && f.to === to)) return null;
+  return { from, to };
+}
+// A small bar at the bottom: remember this fix for future clean-ups?
+function offerLearn(fix) {
+  let bar = $("#learnBar");
+  if (!bar) { bar = document.createElement("div"); bar.id = "learnBar"; bar.className = "learnbar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+  const on = ui.state.settings.aiEnabled;
+  bar.innerHTML = `<span>Remember “${esc(fix.from)}” → “${esc(fix.to)}” for future clean-ups?${on ? "" : " <small>(used once AI clean-up is on)</small>"}</span>
+    <button class="btn primary small" data-learn-yes>Remember</button><button class="btn ghost small" data-learn-no>No thanks</button>`;
+  bar.hidden = false;
+  clearTimeout(bar._t); bar._t = setTimeout(() => { bar.hidden = true; }, 15000);
+  bar.onclick = e => {
+    if (e.target.closest("[data-learn-yes]")) { post("learn", fix); bar.innerHTML = "<span>Remembered. See Settings → AI clean-up.</span>"; clearTimeout(bar._t); bar._t = setTimeout(() => { bar.hidden = true; }, 3000); }
+    if (e.target.closest("[data-learn-no]")) bar.hidden = true;
+  };
+}
 function startEdit(id) { ui.editing = id; renderMeeting(); }
 /// A paragraph made of several saved lines: the edited text goes on the first, the rest are removed.
 function saveEdit(text) {
   const line = document.querySelector(`.line[data-id="${CSS.escape(ui.editing)}"]`);
   const ids = (line?.dataset.ids || ui.editing).split(",");
+  const before = ids.map(id => ui.meeting.entries.find(e => e.id === id)?.text || "").join(" ");
+  const fix = wordFix(before, text);
+  if (fix) offerLearn(fix);
   post("edit", { id: ids[0], text });
   ids.slice(1).forEach(id => post("delete", { id }));
   ui.editing = null;
@@ -500,6 +561,7 @@ const SET_CATS = [
   ["telling", "💬", "Telling people"],
   ["look", "🎨", "Appearance"],
   ["storage", "🗂️", "Storage & Drive"],
+  ["ai", "✨", "AI clean-up"],
   ["assistants", "🌼", "AI assistants"],
   ["access", "♿️", "Accessibility"],
 ];
@@ -592,6 +654,31 @@ function settingsHTML() {
       <li>APIs &amp; Services → OAuth consent screen: set it up (<i>Internal</i>, if your Workspace allows it).</li>
       <li>Credentials → Create credentials → OAuth client ID → Application type <b>Desktop app</b>.</li>
       <li>Paste the client ID and secret above, then Connect.</li></ol></details>
+  </div>`)}
+
+  ${sec("ai", `
+  <div class="card"><h2>Clean up transcripts with AI</h2><p class="hint">When a meeting ends, an AI assistant you already use fixes words speech-to-text misheard (“Ford” for “forward”), then writes short notes: what it was about, decisions, action items and open questions. Assistants that read your meetings get the notes too. Off by default.</p>
+    <div class="field"><label>Clean up transcripts and write notes with AI</label>${sw("aiEnabled", s.aiEnabled)}</div>
+    <div class="banner warn aiwarn" ${s.aiEnabled ? "hidden" : ""} style="margin:12px 0 0"><div class="grow"><b>Off: transcript quality may suffer.</b> Misheard words stay as they were heard, and meetings get no notes. Recording, names, chat and search all still work, and AI assistants get a short excerpt of each transcript instead of notes.</div></div>
+  </div>
+  <div class="card"><h2>What turning it on means</h2>
+    <p class="hint"><b>It uses your tokens.</b> Each meeting is two requests to the assistant, counted against your plan's usage: about 1,200–1,500 tokens per minute of meeting (a 40-minute standup used 45,000–55,000). Each meeting shows what it used and when.</p>
+    <p class="hint"><b>The AI gets the whole transcript.</b> Everything everyone said, their names and the meeting chat go to the assistant's company under your account's terms, along with your words to know. Check that's allowed where you work and for the people in your meetings.</p>
+    <details><summary>How it works</summary><ul class="hint" style="margin:8px 0 0 18px;padding:0">
+      <li>Muriflora runs the assistant's own command-line tool on this Mac (<code>claude</code>, <code>codex</code> or <code>gemini</code>), signed in with your own account. It never sees a password or key.</li>
+      <li>The transcript goes to the tool through a pipe, not its command line, from an empty folder, so no project's instructions get mixed in.</li>
+      <li>Claude gets no tools at all: text in, text out. Codex and Gemini are run read-only, so they can't change anything; they're coding tools and could still read files on this Mac.</li>
+      <li>Fixes are kept apart from what was heard: fixed words are underlined in the transcript (hover to see what was heard), and your own edits always win.</li>
+      <li>You can still rewrite a meeting's notes by hand from its page.</li></ul></details>
+  </div>
+  <div class="card"><h2>Which assistant</h2><p class="hint">Only assistants installed on this Mac are offered.</p>
+    <div class="radios" id="aiProviders"></div>
+  </div>
+  <div class="card"><h2>Words to know</h2><p class="hint">Product names, customers, people and jargon your meetings use, one per line, with what each means if it helps: the clean-up uses them to spot misheard words and spell them right.</p>
+    <textarea id="vocabulary" rows="7" spellcheck="false" placeholder="Lead Docket — our intake CRM, often heard as “lead pocket”&#10;LOIS — Filevine's AI assistant (say “Lois”)&#10;Call Capture — the service that saves call recordings">${esc(s.vocabulary)}</textarea>
+    <h3 style="margin:14px 0 4px;font-size:14px">Remembered corrections</h3>
+    <p class="hint">When you fix a word in a transcript, Muriflora offers to remember it for future clean-ups.</p>
+    <div class="nicks" id="learnedList"></div>
   </div>`)}
 
   ${sec("assistants", `
@@ -711,7 +798,7 @@ function syncSettings() {
   const s = ui.state.settings, page = $("#page");
   if (page.dataset.wired) {
     const st = $("#driveState"); if (st) st.innerHTML = (s.driveConnected ? '<span class="ok">✔︎ Connected</span>' : "Not connected") + (ui.state.driveStatus ? " · " + esc(ui.state.driveStatus) : "");
-    renderSnooze(); renderClaude(); renderNicks();
+    renderSnooze(); renderClaude(); renderNicks(); renderAI();
     const ts = $("#x-textSize"); if (ts && document.activeElement !== ts) { ts.value = A().textSize || 1; showTextSize(Number(ts.value)); }
     return;
   }
@@ -719,6 +806,9 @@ function syncSettings() {
   const send = values => post("settings", { values });
   page.addEventListener("change", e => {
     const t = e.target, id = t.id;
+    if (t.name === "aiprov") { send({ aiProvider: t.value }); return; }
+    if (id === "aiEnabled") $(".aiwarn").hidden = t.checked;
+    if (id === "vocabulary") { send({ vocabulary: t.value }); return; }
     if (t.name === "mode" || t.name === "notice") {
       send(t.name === "mode" ? { startMode: t.value } : { noticeMode: t.value });
       document.querySelectorAll(`input[name=${t.name}]`).forEach(i => i.closest(".radio").classList.toggle("on", i === t));
@@ -735,7 +825,7 @@ function syncSettings() {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
-    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess", "earlyReleases"].includes(id)) send({ [id]: t.checked });
+    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess", "earlyReleases", "aiEnabled"].includes(id)) send({ [id]: t.checked });
     if (["audioDays", "transcriptDays", "soundDelay", "noticeLookback"].includes(id)) send({ [id]: Number(t.value) });
     if (id === "noticeText") send({ noticeText: t.value });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });
@@ -779,6 +869,8 @@ function syncSettings() {
     const ap = e.target.closest("[data-appearance]");
     if (ap) { send({ appearance: ap.dataset.appearance }); document.querySelectorAll("[data-appearance]").forEach(x => x.classList.toggle("on", x === ap)); }
     const pm = e.target.closest("[data-perm]"); if (pm) post("permission", { kind: pm.dataset.perm });
+    if (e.target.id === "aiDetect") { post("aiDetect"); e.target.textContent = "Looking…"; }
+    const fg = e.target.closest("[data-forget-from]"); if (fg) post("forget", { from: fg.dataset.forgetFrom, to: fg.dataset.forgetTo });
     if (e.target.id === "prevSound") post("previewSound");
     if (e.target.id === "prevVoice") post("previewVoice");
     if (e.target.id === "connect") post("connectDrive", { clientID: $("#googleClientID").value, secret: $("#secret").value });
@@ -793,7 +885,7 @@ function syncSettings() {
     if (e.target.id === "nickDefaults") setNicks([...s.nicknames, ...s.defaultNicknames]);
     const sn = e.target.closest("[data-snooze]"); if (sn) post("snooze", { minutes: Number(sn.dataset.snooze) });
   });
-  renderSnooze(); renderClaude(); renderNicks(); filterSettings();
+  renderSnooze(); renderClaude(); renderNicks(); renderAI(); filterSettings();
 }
 function setNicks(list) { ui.state.settings.nicknames = list; renderNicks(); post("settings", { values: { nicknames: list } }); }
 function addNick() {
@@ -801,6 +893,24 @@ function addNick() {
   const have = ["muriflora", ...ui.state.settings.nicknames.map(x => x.toLowerCase())];
   if (!have.includes(n.toLowerCase())) setNicks([...ui.state.settings.nicknames, n]);
   box.value = ""; box.focus();
+}
+// Which assistants are installed (looked for when the app opens), and the remembered corrections.
+function renderAI() {
+  const s = ui.state.settings, box = $("#aiProviders");
+  if (box && !box.contains(document.activeElement)) {
+    const ps = s.aiProviders || [], looking = ps.some(p => p.found === null);
+    const found = ps.filter(p => p.found), missing = ps.filter(p => p.found === false);
+    const cur = found.some(p => p.id === s.aiProvider) ? s.aiProvider : found[0]?.id;
+    box.innerHTML = looking ? `<p class="hint">Looking for assistants on this Mac…</p>`
+      : (found.map(p => `<label class="radio ${cur === p.id ? "on" : ""}"><input type="radio" name="aiprov" value="${p.id}" ${cur === p.id ? "checked" : ""}><span><b>${esc(p.name)}</b><small>The transcript goes to ${esc(p.company)}. Signed in with your ${esc(p.name.split(" ")[0])} account.</small></span></label>`).join("")
+        || `<p class="hint"><b>No AI assistant found on this Mac.</b> Install one of these and sign in once, then come back here:</p>`)
+        + missing.map(p => `<p class="hint" style="margin:6px 0 0">✘ ${esc(p.name)}: ${esc(p.install)}</p>`).join("")
+        + `<p style="margin-top:8px"><button class="btn ghost small" id="aiDetect">Look again</button></p>`;
+    if (cur && cur !== s.aiProvider && !looking) post("settings", { values: { aiProvider: cur } });
+  }
+  const ll = $("#learnedList");
+  if (ll) ll.innerHTML = (s.learned || []).map(f => `<span class="nick">“${esc(f.from)}” → ${esc(f.to)}<button class="icon" data-forget-from="${esc(f.from)}" data-forget-to="${esc(f.to)}" title="Forget this">×</button></span>`).join("")
+    || `<span class="hint">None yet.</span>`;
 }
 function renderNicks() {
   const el = $("#nicks"), s = ui.state.settings; if (!el) return;

@@ -408,6 +408,7 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .line .who:hover { text-decoration: underline; }
 .line .who.unknown { color: var(--warn); }
 .line .text { margin-top: 1px; white-space: pre-wrap; word-wrap: break-word; }
+.line .text .fixed { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; cursor: help; }
 .line .tools { opacity: 0; display: flex; gap: 4px; align-items: flex-start; transition: opacity .1s; }
 .line:hover .tools { opacity: 1; }
 .icon { border: 0; background: transparent; padding: 3px 6px; border-radius: 8px; color: var(--muted); font-size: 13px; }
@@ -626,3 +627,12 @@ html.a11y-contrast[data-theme] { --muted: color-mix(in srgb, var(--ink) 82%, var
 .a11y-captions .line.partial { opacity: 1; }
 .a11y-captions .line.partial .text { font-size: 1.7em; font-weight: 600; line-height: 1.35; color: var(--ink); }
 .a11y-captions .line.partial .who { font-size: 1.1em; }
+
+/* AI clean-up: what AI did to a meeting, and the "remember this fix?" bar */
+.aiinfo { margin-top: 8px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.aiinfo a { color: inherit; text-decoration: underline; }
+.learnbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); max-width: min(640px, 92vw); }
+.learnbar[hidden] { display: none; }
+.learnbar small { color: var(--muted); }
+#vocabulary { display: block; width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); line-height: 1.5; resize: vertical; }

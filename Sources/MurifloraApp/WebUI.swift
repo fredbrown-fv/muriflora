@@ -15,6 +15,19 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var undo: [(id: String, edit: EntryEdit?, title: String??)] = []
     private var lastEventsSize: UInt64 = 0
     private var searchCache: [String: (Date, String)] = [:]
+    /// AI assistants found on this Mac (provider → path); nil until the first look, which runs off the main thread
+    private var aiFound: [AIProvider: String]?
+    private var aiLooking = false
+
+    /// Looks for the AI assistants' command-line tools, then refreshes the page.
+    func detectAI() {
+        guard !aiLooking else { return }
+        aiLooking = true
+        Task.detached {
+            let found = AIProvider.available()
+            await MainActor.run { self.aiFound = found; self.aiLooking = false; self.pushState() }
+        }
+    }
     private var claudeMessage: String?
     private var chatgptMessage: String?
 
@@ -132,6 +145,13 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 "noticeMode": s.noticeMode.rawValue, "noticeLookback": s.noticeLookback, "noticeText": s.noticeText,
                 "noticeDefault": Settings.defaultNoticeText,
                 "assistantAccess": s.assistantAccess, "nicknames": Settings.tidy(s.nicknames),
+                "aiEnabled": s.aiEnabled, "aiProvider": s.aiProvider.rawValue,
+                "vocabulary": Settings.termsText(s.vocabulary),
+                "learned": s.learned.map { ["from": $0.from, "to": $0.to] },
+                "aiProviders": AIProvider.allCases.map { p -> [String: Any] in
+                    ["id": p.rawValue, "name": p.name, "company": p.company, "install": p.installHint,
+                     "found": aiFound.map { found -> Any in found[p] != nil } ?? NSNull(), "path": (aiFound?[p]).map { $0 as Any } ?? NSNull()]
+                },
                 "defaultNicknames": Settings.defaultNicknames, "noticeLink": Settings.noticeLink,
                 "googleClientID": s.googleClientID, "hasSecret": Drive.shared.clientSecret != nil,
                 "driveConnected": Drive.shared.isConnected,
@@ -217,6 +237,10 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let v = e.who { d["who"] = v }
             if let v = e.text { d["text"] = v }
             if let v = e.clock { d["clock"] = v }
+            // words Claude's cleanup changed, so the transcript can show what was heard
+            if let raw = s.entries.first(where: { $0.id == e.id }), let c = s.fixes(raw) {
+                d["fixes"] = c.fixes.map { ["from": $0.from, "to": $0.to] }
+            }
             return d
         }
         let drive = core.index.first { $0.id == s.id }?.driveURL
@@ -225,6 +249,12 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "people": s.people, "entries": entries, "summary": s.summary ?? NSNull(), "drive": drive ?? NSNull(),
             "live": live, "canUndo": !undo.isEmpty,
             "hasChat": s.entries.contains { $0.kind == .chat },
+            "aiEnabled": Settings.load().aiEnabled,
+            "ai": AIRun.load(s.dir).map { r -> [String: Any] in
+                ["task": r.task.rawValue, "provider": r.provider.name, "at": Self.iso.string(from: r.at),
+                 "tokens": r.usage.total ?? NSNull(), "input": r.usage.inputTokens ?? NSNull(),
+                 "output": r.usage.outputTokens ?? NSNull(), "model": r.usage.model ?? NSNull(), "fixes": r.fixes ?? NSNull()]
+            },
         ])
     }
 
@@ -283,6 +313,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         switch cmd {
         case "ready":
             ready = true
+            detectAI()
             pushState()
             if let id = openID { open(id) }
         case "start": core.start()
@@ -323,6 +354,11 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             s.edits.title = str("text").isEmpty ? nil : str("text")
             save(s)
         case "rewriteNotes": if let s = openSession { core.rewriteNotes(s.dir) }
+        case "aiDetect": detectAI()
+        case "learn":
+            var st = Settings.load(); st.learn(WordFix(from: str("from"), to: str("to"))); try? st.save(); pushState()
+        case "forget":
+            var st = Settings.load(); st.learned.removeAll { $0.from == str("from") && $0.to == str("to") }; try? st.save(); pushState()
         case "folder": NSWorkspace.shared.open(openSession?.dir ?? Paths.root)
         case "driveOpen": if let u = URL(string: str("url")) { NSWorkspace.shared.open(u) }
         case "search": send("search", ["q": str("q"), "results": search(str("q"))])
@@ -394,6 +430,9 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["noticeText"] as? String { s.noticeText = x }
         if let x = v["assistantAccess"] as? Bool { s.assistantAccess = x }
         if let x = v["nicknames"] as? [String] { s.nicknames = Settings.tidy(x) }
+        if let x = v["aiEnabled"] as? Bool { s.aiEnabled = x }
+        if let x = v["aiProvider"] as? String, let p = AIProvider(rawValue: x) { s.aiProvider = p }
+        if let x = v["vocabulary"] as? String { s.vocabulary = Settings.parseTerms(x) }
         try? s.save()
         if let x = v["startMode"] as? String, let mode = Prefs.StartMode(rawValue: x) { Prefs.shared.startMode = mode }
         if let x = v["soundDelay"] as? Double { Prefs.shared.soundDelay = x }

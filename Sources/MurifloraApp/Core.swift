@@ -442,7 +442,7 @@ final class Core {
         p.arguments = ["summarize", dir.path]
         p.terminationHandler = { _ in Task { @MainActor in self.driveStatus = "Notes rewritten."; self.changed(); await self.upload(dir.lastPathComponent) } }
         try? p.run()
-        driveStatus = "Rewriting notes with Claude…"
+        driveStatus = "Rewriting notes with \(Settings.load().aiProvider.name)…"
         changed()
     }
 
