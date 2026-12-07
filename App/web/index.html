@@ -8,7 +8,8 @@
 </head>
 <body>
 <div class="app">
-  <aside class="side">
+  <a class="skip" href="#page">Skip to content</a>
+  <aside class="side" aria-label="Meetings">
     <div class="drag"></div>
     <a class="brand" href="#" data-route="home">
       <span id="sideLogo"></span>
@@ -18,13 +19,13 @@
     <section class="now" id="now"></section>
 
     <nav class="nav">
-      <a href="#" data-route="home" class="navlink" id="nav-home">🗓️ Meetings</a>
-      <a href="#" data-route="settings" class="navlink" id="nav-settings">⚙️ Settings</a>
+      <a href="#" data-route="home" class="navlink" id="nav-home"><span aria-hidden="true">🗓️</span> Meetings</a>
+      <a href="#" data-route="settings" class="navlink" id="nav-settings"><span aria-hidden="true">⚙️</span> Settings</a>
     </nav>
 
     <div class="finder">
-      <input id="q" type="search" placeholder="Search titles, people, words…" autocomplete="off">
-      <div class="chips" id="ranges">
+      <input id="q" type="search" aria-label="Search meetings" placeholder="Search titles, people, words…" autocomplete="off">
+      <div class="chips" id="ranges" role="group" aria-label="Show meetings from">
         <button data-range="today">Today</button><button data-range="week">Week</button><button data-range="month">Month</button><button data-range="all" class="on">All</button>
       </div>
     </div>
@@ -32,13 +33,15 @@
     <div class="side-foot" id="sideFoot"></div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main">
     <div class="drag"></div>
     <div id="banners"></div>
-    <div id="page"></div>
+    <div id="page" tabindex="-1"></div>
   </main>
 </div>
 <div id="pop" class="pop" hidden></div>
+<div id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<div id="announceLines" class="sr-only" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>

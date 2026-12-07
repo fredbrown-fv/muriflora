@@ -512,6 +512,10 @@ func selfTest() {
                && fixed.contains("[profiles.x]") && fixed.components(separatedBy: "[mcp_servers.muriflora]").count == 2,
                "codex config: replaced once, other tables kept")
         expect(CodexConfig.command(in: "") == nil && CodexConfig.merge("", command: cmd).hasPrefix("[mcp_servers.muriflora]"), "codex config: new file")
+        for (a, b) in [("0.10", "0.9"), ("0.7.0", "0.7.0-beta.3"), ("0.7.0-beta.10", "0.7.0-beta.2"), ("0.7.0-beta.1", "0.6.0"), ("0.7.0-rc.1", "0.7.0-beta.4")] {
+            expect(Versions.newer(a, than: b) && !Versions.newer(b, than: a), "versions: \(a) is newer than \(b)")
+        }
+        expect(!Versions.newer("0.7.0", than: "0.7.0"), "versions: same isn't newer")
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

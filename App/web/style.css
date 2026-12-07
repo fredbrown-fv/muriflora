@@ -573,3 +573,56 @@ kbd { font: 600 11px "SF Mono", ui-monospace, monospace; min-width: 18px; text-a
 #list .item:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 [data-theme="terminal"] .pal-box, [data-theme="terminal"] .pal-row, [data-theme="terminal"] kbd { border-radius: 4px; }
 .pal-row.off { opacity: .45; cursor: default; }
+
+/* ---------- accessibility ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 100; background: var(--primary); color: #fff; padding: 8px 14px; border-radius: 10px; font-weight: 600; }
+.skip:focus { top: 10px; }
+/* a clear ring on whatever the keyboard is on (the mouse doesn't show it) */
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.finder input:focus-visible, .tabs input:focus-visible, .hero h1:focus-visible, .line textarea:focus-visible, #palQ:focus-visible,
+#setq:focus-visible, .field input:focus-visible, .field select:focus-visible { outline: 3px solid var(--primary); outline-offset: 1px; }
+.switch input:focus-visible + span { outline: 3px solid var(--primary); outline-offset: 2px; }
+.line[data-id]:focus { outline: none; }
+.line[data-id]:focus-visible { outline: 3px solid var(--primary); outline-offset: -1px; border-radius: 10px; background: color-mix(in srgb, var(--sky) 35%, transparent); }
+#page:focus { outline: none; }
+.line:focus-within .tools { opacity: 1; }
+.a11y-tools .line .tools { opacity: 1; }
+.setkeys { font-size: 11.5px; color: var(--muted); margin: 10px 4px 0; line-height: 1.5; }
+ul.keys { margin: 4px 0 0; padding-left: 18px; line-height: 2; }
+kbd { font-family: var(--mono, ui-monospace, monospace); font-size: .85em; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); }
+
+/* less motion */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+.a11y-reduce *, .a11y-reduce *::before, .a11y-reduce *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+
+/* more contrast: text, hints and borders move toward the text color */
+html.a11y-contrast[data-theme] { --muted: color-mix(in srgb, var(--ink) 82%, var(--bg)); --line: color-mix(in srgb, var(--ink) 45%, var(--bg)); }
+.a11y-contrast .line.partial { opacity: .9; }
+.a11y-contrast .card, .a11y-contrast .btn, .a11y-contrast .chips button, .a11y-contrast .tab { border: 1px solid var(--line); }
+.a11y-contrast .btn.ghost { text-decoration: underline; }
+
+/* easier reading (WCAG 1.4.12 text spacing) */
+.a11y-spacing body, .a11y-spacing .text, .a11y-spacing p, .a11y-spacing li, .a11y-spacing label, .a11y-spacing .notes {
+  letter-spacing: .12em !important; word-spacing: .16em !important; line-height: 1.8 !important; }
+.a11y-spacing p, .a11y-spacing .text { margin-bottom: 1em; }
+.a11y-spacing i, .a11y-spacing em { font-style: normal; }
+.font-verdana body, .font-verdana button, .font-verdana input, .font-verdana textarea, .font-verdana select,
+.font-verdana h1, .font-verdana h2, .font-verdana h3, .font-verdana .brand, .font-verdana .rounded { font-family: Verdana, Tahoma, sans-serif !important; }
+.font-mono body, .font-mono button, .font-mono input, .font-mono textarea, .font-mono select,
+.font-mono h1, .font-mono h2, .font-mono h3, .font-mono .brand, .font-mono .rounded { font-family: "SF Mono", ui-monospace, Menlo, monospace !important; }
+
+/* bigger targets (44 pt, Apple's minimum) */
+.a11y-big .btn, .a11y-big button.icon, .a11y-big .chips button, .a11y-big .tab, .a11y-big .setnav [data-cat-pick], .a11y-big .navlink,
+.a11y-big select, .a11y-big .field input[type=text], .a11y-big .field input[type=number], .a11y-big .finder input { min-height: 44px; }
+.a11y-big button.icon { min-width: 44px; }
+.a11y-big .switch { transform: scale(1.35); transform-origin: right center; margin-left: 10px; }
+.a11y-big .line { padding-top: 10px; padding-bottom: 10px; }
+.a11y-big #list .item { padding-top: 12px; padding-bottom: 12px; }
+
+/* large live captions: what's being said now, big, pinned to the bottom of the meeting */
+.a11y-captions #partial:not(:empty) { position: sticky; bottom: 44px; z-index: 5; background: var(--panel); border: 2px solid var(--primary);
+  border-radius: 14px; padding: 6px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.a11y-captions .line.partial { opacity: 1; }
+.a11y-captions .line.partial .text { font-size: 1.7em; font-weight: 600; line-height: 1.35; color: var(--ink); }
+.a11y-captions .line.partial .who { font-size: 1.1em; }

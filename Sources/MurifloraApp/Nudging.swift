@@ -33,6 +33,34 @@ final class Prefs {
         get { Appearance(rawValue: d.string(forKey: "appearance") ?? "") ?? .system }
         set { d.set(newValue.rawValue, forKey: "appearance"); Appearance.apply(newValue) }
     }
+
+    /// Settings → Accessibility. Values the page understands; anything unknown is dropped.
+    static let a11yDefaults: [String: Any] = [
+        "textSize": 1.0,          // 0.8 – 2.0, the whole window scales
+        "contrast": "system",     // system | more
+        "motion": "system",       // system | reduce
+        "spacing": false,         // wider letter, word and line spacing (WCAG text spacing)
+        "font": "default",        // default | verdana | mono
+        "announceLines": false,   // VoiceOver reads each finished transcript line
+        "announceStatus": true,   // VoiceOver hears recording started / paused / stopped
+        "captions": false,        // large live words, for following along
+        "bigTargets": false,      // larger buttons and rows
+        "showTools": false,       // edit / delete buttons always visible on lines
+    ]
+    var a11y: [String: Any] {
+        get {
+            var out = Prefs.a11yDefaults
+            for (k, v) in (d.dictionary(forKey: "a11y") ?? [:]) where out[k] != nil { out[k] = v }
+            return out
+        }
+        set {
+            var keep: [String: Any] = [:]
+            for (k, v) in newValue where Prefs.a11yDefaults[k] != nil { keep[k] = v }
+            if let t = keep["textSize"] as? Double { keep["textSize"] = min(2.0, max(0.8, (t * 20).rounded() / 20)) }
+            d.set(keep, forKey: "a11y")
+        }
+    }
+    var textSize: Double { a11y["textSize"] as? Double ?? 1 }
 }
 
 /// Flashes the menu bar (and beeps, on a repeating schedule) when a Zoom meeting is on and nothing is

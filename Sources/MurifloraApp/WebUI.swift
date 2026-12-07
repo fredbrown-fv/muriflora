@@ -30,8 +30,18 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         view.setValue(false, forKey: "drawsBackground")
         let dir = Self.webDir
         view.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir)
+        view.pageZoom = Prefs.shared.textSize
         let t = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.liveTick() } }
         RunLoop.main.add(t, forMode: .common)
+    }
+
+    /// Settings → Accessibility → Text size, and View → Bigger / Smaller Text: the whole window scales.
+    func applyTextSize() { view.pageZoom = Prefs.shared.textSize }
+    func stepTextSize(_ by: Double) {
+        var a = Prefs.shared.a11y
+        a["textSize"] = by == 0 ? 1.0 : (Prefs.shared.textSize + by)
+        Prefs.shared.a11y = a
+        applyTextSize(); pushState()
     }
 
     private var lastLiveStamp: Date?
@@ -126,6 +136,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 "googleClientID": s.googleClientID, "hasSecret": Drive.shared.clientSecret != nil,
                 "driveConnected": Drive.shared.isConnected,
                 "startMode": Prefs.shared.startMode.rawValue, "soundDelay": Prefs.shared.soundDelay,
+                "a11y": Prefs.shared.a11y,
                 "theme": Prefs.shared.theme, "appearance": Prefs.shared.appearance.rawValue, "atLogin": LoginItem.enabled,
                 "themes": Themes.all.map { ["id": $0.id, "name": $0.name] },
                 "alert": ["sound": n.profile.sound.rawValue, "volume": n.profile.volume, "muted": n.profile.muted,
@@ -140,7 +151,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         full["app"] = [
             "version": u.version, "build": u.build, "commit": u.commit, "repo": u.repo,
             "updateStatus": u.statusText, "checking": u.status == .checking,
-            "autoUpdate": u.autoUpdate, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(),
+            "autoUpdate": u.autoUpdate, "channel": u.channel.rawValue, "updateVerb": u.updateVerb, "earlyBuild": u.isEarlyBuild, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(),
             "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
             "lastChecked": u.lastChecked.map { Self.iso.string(from: $0) as Any } ?? NSNull(),
@@ -276,6 +287,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let id = openID { open(id) }
         case "start": core.start()
         case "stop": core.requestStop()
+        case "textStep": stepTextSize(m["by"] as? Double ?? 0)
         case "pause": core.pause()
         case "resume": core.resume()
         case "forceStop": core.forceStop()
@@ -386,7 +398,14 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["startMode"] as? String, let mode = Prefs.StartMode(rawValue: x) { Prefs.shared.startMode = mode }
         if let x = v["soundDelay"] as? Double { Prefs.shared.soundDelay = x }
         if let x = v["theme"] as? String { Prefs.shared.theme = x }
+        if let a = v["a11y"] as? [String: Any] {
+            var cur = Prefs.shared.a11y
+            for (k, x) in a { cur[k] = x }
+            Prefs.shared.a11y = cur
+            applyTextSize()
+        }
         if let x = v["autoUpdate"] as? Bool { Updates.shared.autoUpdate = x }
+        if let x = v["earlyReleases"] as? Bool { Updates.shared.channel = x ? .early : .regular }
         if let x = v["appearance"] as? String, let a = Appearance(rawValue: x) { Prefs.shared.appearance = a }
         if let x = v["atLogin"] as? Bool { LoginItem.set(x) }
         if let a = v["alert"] as? [String: Any] {

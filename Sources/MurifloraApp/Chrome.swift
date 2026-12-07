@@ -1,3 +1,4 @@
+import MurifloraKit
 import AppKit
 
 /// The window's top strip. WKWebView ignores CSS `-webkit-app-region: drag`, so a native view over the
@@ -55,7 +56,14 @@ final class Updates {
     private(set) var lastChecked: Date?
 
     private func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
-    var version: String { info("CFBundleShortVersionString").isEmpty ? "dev" : info("CFBundleShortVersionString") }
+    /// The full version, early releases included ("0.7.0-beta.2"); CFBundleShortVersionString keeps only the numbers.
+    var version: String {
+        let full = info("MurifloraVersion"), short = info("CFBundleShortVersionString")
+        return !full.isEmpty ? full : short.isEmpty ? "dev" : short
+    }
+    var isEarlyBuild: Bool { version.contains("-") }
+    /// "Update to" or, when leaving early releases for an older regular release, "Switch to".
+    var updateVerb: String { available.map { Self.newer($0.version, than: version) } == false ? "Switch to" : "Update to" }
     var build: String { info("CFBundleVersion") }
     var commit: String { info("MurifloraCommit") }
     var repo: String { info("MurifloraRepo") }
@@ -73,15 +81,24 @@ final class Updates {
         case .upToDate: return "You're up to date."
         case .notSetUp: return "Update checks start once this app's code is on GitHub: make-app.sh reads the repository from the git remote."
         case .noReleases: return "No releases are published on GitHub yet."
-        case let .available(v, _, _): return "Version \(v) is available."
+        case let .available(v, _, _):
+            return Self.newer(v, than: version) ? "Version \(v) is available." : "You're on an early release. Version \(v) is the current regular release."
         case let .failed(e): return "Couldn't check for updates: \(e)"
         }
     }
 
     var notes: String { if case let .available(_, _, n) = status { return n }; return "" }
 
+    /// Regular releases, or early releases too (GitHub "pre-releases"). Early releases come first to the people who
+    /// opt in, so new work can be tried before everyone gets it; each one is later published again as a regular release.
+    enum Channel: String { case regular, early }
+    var channel: Channel {
+        get { Channel(rawValue: UserDefaults.standard.string(forKey: "updateChannel") ?? "") ?? .regular }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "updateChannel"); onChange?(); Task { await check() } }
+    }
+
     func check() async {
-        guard !repo.isEmpty, let api = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
+        guard !repo.isEmpty, let api = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=30") else {
             status = .notSetUp; onChange?(); return
         }
         status = .checking; onChange?()
@@ -93,12 +110,27 @@ final class Updates {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             lastChecked = Date()
             if code == 404 { status = .noReleases; onChange?(); return }
-            guard code == 200, let j = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = j["tag_name"] as? String else { status = .failed("GitHub answered \(code)."); onChange?(); return }
-            let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            latestTag = tag
+            guard code == 200, let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                status = .failed("GitHub answered \(code)."); onChange?(); return
+            }
+            let releases = list.filter { $0["draft"] as? Bool != true && $0["tag_name"] is String }
+            let pick = { (early: Bool) in
+                releases.filter { early || $0["prerelease"] as? Bool != true }
+                    .max { Self.newer(Self.ver($1), than: Self.ver($0)) }
+            }
+            guard let j = pick(channel == .early) else { status = .noReleases; onChange?(); return }
+            let latest = Self.ver(j)
+            latestTag = j["tag_name"] as? String ?? ""
             let page = URL(string: j["html_url"] as? String ?? "") ?? repoURL!
-            status = Self.newer(latest, than: version) ? .available(version: latest, url: page, notes: j["body"] as? String ?? "") : .upToDate
+            let notes = j["body"] as? String ?? ""
+            if Self.newer(latest, than: version) {
+                status = .available(version: latest, url: page, notes: notes)
+            } else if channel == .regular, isEarlyBuild, latest != version, j["prerelease"] as? Bool != true {
+                // left early releases: offer the regular release, even though it's older
+                status = .available(version: latest, url: page, notes: notes)
+            } else {
+                status = .upToDate
+            }
         } catch {
             status = .failed(error.localizedDescription)
         }
@@ -154,8 +186,9 @@ final class Updates {
                 set -e
                 echo "== $(date): updating to $TAG"
                 cd "$SRC"
-                git fetch --quiet --tags origin
-                git merge --ff-only --quiet "$TAG"
+                git fetch --quiet --tags --force origin
+                # the copy is Muriflora's own: move it to the release, early or regular, ahead or behind
+                git checkout --quiet --force -B main "refs/tags/$TAG"
                 tools/make-app.sh
                 """]
             p.environment = ProcessInfo.processInfo.environment.merging(["SRC": src, "TAG": tag]) { $1 }
@@ -189,15 +222,11 @@ final class Updates {
         NSApp.terminate(nil)
     }
 
-    /// "0.10" is newer than "0.9".
-    static func newer(_ a: String, than b: String) -> Bool {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0
-            if p != q { return p > q }
-        }
-        return false
+    private static func ver(_ release: [String: Any]) -> String {
+        (release["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
     }
+
+    static func newer(_ a: String, than b: String) -> Bool { Versions.newer(a, than: b) }
 }
 
 /// A menu item that runs a closure, with its title, checkmark and enabled state worked out when shown

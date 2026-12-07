@@ -29,14 +29,16 @@ $("#sideLogo").outerHTML = LOGO();
 
 window.Muriflora = {
   receive(type, data) {
-    if (type === "state") { ui.state = data; applyTheme(); renderNow(); renderList(); renderBanners(); renderFoot(); if (ui.page !== "meeting") renderPage(); }
+    if (type === "state") { ui.state = data; applyTheme(); applyA11y(); announceStatus(); renderNow(); renderList(); renderBanners(); renderFoot(); if (ui.page !== "meeting") renderPage(); }
     else if (type === "view") { if (ui.page === "meeting") { ui.view = data.view; ui.editing = null; renderMeeting(true); } }
     else if (type === "nav") { navMeeting(data.to); }
     else if (type === "scrollTo") { const sec = document.getElementById(data.id)?.closest("section[data-cat]"); if (sec) { ui.setCat = sec.dataset.cat; const q = $("#setq"); if (q) q.value = ""; filterSettings(); } setTimeout(() => document.getElementById(data.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
+    else if (type === "settingsCat") { ui.setCat = data.cat; go("settings"); setTimeout(() => document.querySelector(`.setnav [data-cat-pick="${data.cat}"]`)?.focus(), 30); }
     else if (type === "palette") { openPalette(data.mode || "all"); }
     else if (type === "focusSearch") { const q = $("#q"); q.focus(); q.select(); }
+    else if (type === "focusFilter" && ui.page === "settings") { const q = $("#setq"); q?.focus(); q?.select(); }
     else if (type === "focusFilter") { const f = $("#filter"); if (f) { f.focus(); f.select(); } else { const q = $("#q"); q.focus(); q.select(); } }
-    else if (type === "meeting") { const first = !ui.meeting || ui.meeting.id !== data.id; ui.meeting = data; ui.openId = data.id; if (first) ui.filter = ""; renderPage(first); renderList(); }
+    else if (type === "meeting") { const first = !ui.meeting || ui.meeting.id !== data.id; announceLines(data, first); ui.meeting = data; ui.openId = data.id; if (first) ui.filter = ""; renderPage(first); renderList(); }
     else if (type === "route") { go(data.page, data.id); }
     else if (type === "partial") { ui.partial = data.lines || []; renderPartial(); }
     else if (type === "diagnostics") { const d = $("#fbDiagText"); if (d) d.textContent = data.text; }
@@ -54,6 +56,79 @@ function speakerColor(name) {
   let h = 0; for (const c of name || "") h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return list[h % list.length] || "var(--ink)";
 }
+// ---------- accessibility ----------
+const A = () => ui.state?.a11y || {};
+const mq = q => window.matchMedia(q).matches;
+function setA11y(v) { ui.state.a11y = { ...A(), ...v }; applyA11y(); post("settings", { values: { a11y: v } }); }
+function showTextSize(v) { const l = $("#textSizeVal"); if (l) l.textContent = Math.round(v * 100) + "%"; $("#x-textSize")?.setAttribute("aria-valuetext", Math.round(v * 100) + " percent"); }
+function applyA11y() {
+  const a = A(), c = document.documentElement.classList;
+  c.toggle("a11y-contrast", a.contrast === "more" || mq("(prefers-contrast: more)"));
+  c.toggle("a11y-reduce", a.motion === "reduce" || mq("(prefers-reduced-motion: reduce)"));
+  c.toggle("a11y-spacing", !!a.spacing);
+  c.toggle("font-verdana", a.font === "verdana");
+  c.toggle("font-mono", a.font === "mono");
+  c.toggle("a11y-big", !!a.bigTargets);
+  c.toggle("a11y-tools", !!a.showTools);
+  c.toggle("a11y-captions", !!a.captions);
+}
+["(prefers-contrast: more)", "(prefers-reduced-motion: reduce)"].forEach(q => window.matchMedia(q).addEventListener?.("change", applyA11y));
+
+// VoiceOver hears what's put in these (they're off-screen): one polite, one for the transcript
+function say(text, where = "announce") {
+  const el = document.getElementById(where); if (!el || !text) return;
+  el.textContent = ""; setTimeout(() => { el.textContent = text; }, 60);
+}
+let lastStatus = null;
+function announceStatus() {
+  const st = ui.state, now = !st ? null : st.phase === "finishing" ? "finishing" : st.phase === "recording" ? (st.paused ? "paused" : "recording") : "idle";
+  if (lastStatus !== null && now !== lastStatus && A().announceStatus !== false) {
+    const text = { recording: lastStatus === "paused" ? "Transcribing again." : "Recording started.", paused: "Transcription paused.",
+      finishing: "Recording stopped. Writing the transcript.", idle: lastStatus === "finishing" ? "Transcript done." : "Recording stopped." }[now];
+    say(text);
+  }
+  lastStatus = now;
+}
+// new finished words in the open meeting; a paragraph that grows reads only the new part
+let heard = new Map();
+function announceLines(m, first) {
+  const speech = (m.entries || []).filter(e => e.kind === "speech" || e.kind === "chat");
+  if (first || !A().announceLines || !m.live) { heard = new Map(speech.map(e => [e.id, e.text || ""])); return; }
+  const out = [];
+  for (const e of speech) {
+    const old = heard.get(e.id), t = e.text || "";
+    if (old === undefined) out.push(`${e.who || "Unknown speaker"}${e.kind === "chat" ? " in chat" : ""}: ${t}`);
+    else if (t.length > old.length && t.startsWith(old)) out.push(t.slice(old.length).trim());
+    heard.set(e.id, t);
+  }
+  if (out.length) say(out.join(" "), "announceLines");
+}
+function lineLabel(l) {
+  const who = l.querySelector(".who")?.textContent || "", text = l.querySelector(".text")?.textContent || l.textContent;
+  const time = l.querySelector(".time")?.textContent || "";
+  return `${who ? who + ", " : ""}${time}: ${text}`.trim().slice(0, 600);
+}
+function firstControl(root) {
+  if (!root) return null;
+  return [...root.querySelectorAll("input, select, textarea, button, a[href], summary, [tabindex='0']")]
+    .find(el => !el.disabled && el.offsetParent !== null && !el.closest("[hidden]") && !(el.type === "radio" && !el.checked));
+}
+// labels the page's markup doesn't carry: icon buttons get their tooltip as a name, switches get their row's
+// label, and emoji that are only decoration are hidden from VoiceOver
+function labelThings(root) {
+  root.querySelectorAll("button[title]:not([aria-label])").forEach(b => { if (!/[a-z]{2}/i.test(b.textContent)) b.setAttribute("aria-label", b.title); });
+  root.querySelectorAll(".switch input:not([aria-label])").forEach(i => {
+    const lab = i.closest(".field")?.querySelector("label");
+    if (lab) { const t = lab.cloneNode(true); t.querySelectorAll(".pron").forEach(x => x.remove()); i.setAttribute("aria-label", t.textContent.trim()); }
+    i.setAttribute("role", "switch");
+  });
+  root.querySelectorAll(".bubble, .dot, .caret").forEach(x => x.setAttribute("aria-hidden", "true"));
+  root.querySelectorAll("#partial").forEach(x => x.setAttribute("aria-hidden", "true"));
+}
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) labelThings(n.parentNode || n); })
+  .observe(document.body, { childList: true, subtree: true });
+labelThings(document.body);
+
 function applyTheme() { const t = ui.state?.settings?.theme || "beach"; if (document.documentElement.dataset.theme !== t) document.documentElement.dataset.theme = t; }
 
 function go(page, id) {
@@ -61,6 +136,7 @@ function go(page, id) {
   if (page === "meeting" && id && id !== ui.openId) { ui.openId = id; ui.meeting = null; post("open", { id }); }
   $("#nav-home").classList.toggle("on", page === "home" || page === "meeting");
   $("#nav-settings").classList.toggle("on", page === "settings");
+  ["home", "settings"].forEach(k => { const on = k === "settings" ? page === "settings" : page === "home" || page === "meeting"; on ? $("#nav-" + k).setAttribute("aria-current", "page") : $("#nav-" + k).removeAttribute("aria-current"); });
   renderPage(true); renderList();
 }
 document.addEventListener("click", e => {
@@ -81,7 +157,7 @@ function renderFoot() {
   const a = ui.state?.app; if (!a) return;
   $("#sideFoot").innerHTML = `<a href="#" data-route="about">About Muriflora</a>`
     + (a.installing ? `<span class="upd">Installing ${esc(a.installing)}…</span>`
-      : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ Update to ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)} <span class="beta">beta</span></span>`);
+      : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ ${esc(a.updateVerb || "Update to")} ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)} <span class="beta">${a.earlyBuild ? "early" : "beta"}</span></span>`);
 }
 
 // ---------- "now" card ----------
@@ -217,6 +293,8 @@ function renderMeeting(reset) {
   // live lines re-render the page often: keep what's being typed
   const box = $("#editBox"), draft = box && { v: box.value, a: box.selectionStart, b: box.selectionEnd };
   const t0 = $("#title"), titling = t0 && document.activeElement === t0 ? t0.textContent : null;
+  const fl = document.activeElement?.closest?.("#body .line[data-id]");
+  ui.restoreLineFocus = fl === document.activeElement; if (fl) ui.lineFocus = fl.dataset.id;
   const started = new Date(m.start);
   const tabs = [["transcript", "Transcript"], ["withChat", "Transcript + chat"], ["chat", "Chat"], ["notes", "Notes"]];
   page.innerHTML = `<div class="wrap">
@@ -231,7 +309,7 @@ function renderMeeting(reset) {
         <button class="btn small" id="folderBtn">📁 Folder</button>
       </div>
     </div>
-    <div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${ui.view === k ? "on" : ""}" data-view="${k}">${n}${k === "chat" && !m.hasChat ? "" : ""}</button>`).join("")}
+    <div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${ui.view === k ? "on" : ""}" data-view="${k}" aria-pressed="${ui.view === k}">${n}${k === "chat" && !m.hasChat ? "" : ""}</button>`).join("")}
       <span class="spacer"></span>${ui.view === "notes" ? "" : `<input id="filter" type="search" placeholder="Find in this meeting" value="${esc(ui.filter)}">`}</div>
     <div class="card" id="body">${ui.view === "notes" ? notesHTML(m.summary) : linesHTML(m)}</div></div>`;
   wireMeeting(m);
@@ -330,6 +408,25 @@ function wireMeeting(m) {
     else if (e.target.closest("[data-cancel]")) { ui.editing = null; renderMeeting(); }
     else if (e.target.closest("[data-who]")) speakerMenu(e.target.closest("[data-who]"), ids);
   });
+  // keyboard: Tab reaches the transcript, ↑↓ (or j/k) move between lines, ↩ edits, S changes who said it,
+  // ⌫ deletes, Home/End jump. One line at a time is in the Tab order.
+  const lines = [...body.querySelectorAll(".line[data-id]")];
+  const cur = lines.find(l => l.dataset.id === ui.lineFocus) || lines[0];
+  lines.forEach(l => { l.tabIndex = l === cur ? 0 : -1; l.setAttribute("aria-label", lineLabel(l)); });
+  body.addEventListener("focusin", e => { const l = e.target.closest(".line[data-id]"); if (l) { ui.lineFocus = l.dataset.id; lines.forEach(x => x.tabIndex = x === l ? 0 : -1); } });
+  body.addEventListener("keydown", e => {
+    const l = e.target.closest(".line[data-id]"); if (!l || e.target !== l || e.metaKey || e.ctrlKey || e.altKey) return;
+    const i = lines.indexOf(l), go = j => { const t = lines[Math.max(0, Math.min(lines.length - 1, j))]; if (t) { t.focus(); t.scrollIntoView({ block: "nearest" }); } };
+    const ids = (l.dataset.ids || l.dataset.id).split(",");
+    if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); go(i + 1); }
+    else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); go(i - 1); }
+    else if (e.key === "Home") { e.preventDefault(); go(0); }
+    else if (e.key === "End") { e.preventDefault(); go(lines.length - 1); }
+    else if (e.key === "Enter" && l.querySelector("[data-edit]")) { e.preventDefault(); startEdit(l.dataset.id); }
+    else if ((e.key === "s" || e.key === "S") && l.querySelector("[data-who]")) { e.preventDefault(); speakerMenu(l.querySelector("[data-who]"), ids); }
+    else if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); go(i + 1 < lines.length ? i + 1 : i - 1); ids.forEach(id => post("delete", { id })); }
+  });
+  if (ui.restoreLineFocus) { ui.restoreLineFocus = false; cur?.focus({ preventScroll: true }); }
   const box = $("#editBox");
   if (box) {
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
@@ -370,8 +467,27 @@ function speakerMenu(btn, ids) {
     if (all) { post("renameFrom", { id, who: all.dataset.all }); hidePop(); }
   };
   $("#otherName").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.value.trim()) { ids.forEach(id => post("speaker", { id, who: e.target.value.trim() })); hidePop(); } });
+  // keyboard: focus moves into the menu, ↑↓ move, esc closes and goes back to the name
+  pop.setAttribute("role", "menu"); pop.setAttribute("aria-label", "Who said this?");
+  popOpener = btn;
+  pop.onkeydown = e => {
+    const items = [...pop.querySelectorAll("button, input")], i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); hidePop(); }
+    else if (e.key === "ArrowDown" && e.target.tagName !== "INPUT" || e.key === "ArrowDown" && i >= 0) { e.preventDefault(); items[Math.min(items.length - 1, i + 1)]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); items[Math.max(0, i - 1)]?.focus(); }
+  };
+  (pop.querySelector("button") || $("#otherName")).focus();
 }
-function hidePop() { $("#pop").hidden = true; }
+let popOpener = null;
+function hidePop() {
+  const pop = $("#pop"); if (pop.hidden) return;
+  pop.hidden = true;
+  if (popOpener && pop.contains(document.activeElement) || document.activeElement === document.body) {
+    const id = popOpener?.closest(".line")?.dataset.id;
+    (id && document.querySelector(`.line[data-id="${CSS.escape(id)}"] [data-who]`) || popOpener)?.focus();
+  }
+  popOpener = null;
+}
 
 // ---------- settings ----------
 const sw = (id, on) => `<span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></span>`;
@@ -385,6 +501,7 @@ const SET_CATS = [
   ["look", "🎨", "Appearance"],
   ["storage", "🗂️", "Storage & Drive"],
   ["assistants", "🌼", "AI assistants"],
+  ["access", "♿️", "Accessibility"],
 ];
 const ALL_PARTY = "California, Florida, Illinois, Maryland, Massachusetts, Montana, New Hampshire, Pennsylvania and Washington";
 
@@ -393,12 +510,13 @@ function settingsHTML() {
   ui.setCat = ui.setCat || "general";
   const radio = (name, cur, k, t, d) => `<label class="radio ${cur === k ? "on" : ""}"><input type="radio" name="${name}" value="${k}" ${cur === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`;
   const perm = (k, n) => `<div class="perm"><span class="${p[k] ? "ok" : "bad"}">${p[k] ? "✔︎" : "✘"}</span><span style="flex:1">${n}</span>${p[k] ? "" : `<button class="btn small" data-perm="${k}">Allow…</button>`}</div>`;
-  const sec = (cat, body) => { const c = SET_CATS.find(x => x[0] === cat); return `<section data-cat="${cat}"><h1>${c[2]}</h1>${body}</section>`; };
+  const sec = (cat, body) => { const c = SET_CATS.find(x => x[0] === cat); return `<section data-cat="${cat}" id="sec-${cat}" role="tabpanel" aria-labelledby="tab-${cat}"><h1>${c[2]}</h1>${body}</section>`; };
   const nm = s.noticeMode;
   return `<div class="wrap settings"><div class="setgrid">
   <nav class="setnav">
     <input id="setq" type="search" placeholder="Search settings" autocomplete="off">
-    ${SET_CATS.map(([k, i, n]) => `<button data-cat-pick="${k}" class="${ui.setCat === k ? "on" : ""}"><span>${i}</span>${n}</button>`).join("")}
+    <div role="tablist" aria-orientation="vertical" aria-label="Settings categories" class="setcats">${SET_CATS.map(([k, i, n]) => `<button role="tab" id="tab-${k}" aria-controls="sec-${k}" data-cat-pick="${k}" class="${ui.setCat === k ? "on" : ""}" aria-selected="${ui.setCat === k}" tabindex="${ui.setCat === k ? 0 : -1}"><span aria-hidden="true">${i}</span>${n}</button>`).join("")}</div>
+    <p class="setkeys">↑↓ categories · ↩ or → into the settings · ⌘F search</p>
   </nav>
   <div class="setbody">
 
@@ -408,6 +526,7 @@ function settingsHTML() {
   <div class="card"><h2>Startup and updates</h2>
     <div class="field"><label>Open Muriflora when I log in (and restart it if it crashes)</label>${sw("atLogin", s.atLogin)}</div>
     <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: you're told about new versions and choose when to install (Muriflora → About).</span></label>${sw("autoUpdate", ui.state.app.autoUpdate)}</div>
+    <div class="field"><label>Get early releases<br><span class="pron">New features as soon as they're ready, before everyone else. They're less tested, so something is more likely to break. Switch this off any time to go back to the regular release.</span></label>${sw("earlyReleases", ui.state.app.channel === "early")}</div>
   </div>`)}
 
   ${sec("meetings", `
@@ -514,6 +633,40 @@ function settingsHTML() {
     <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
     <p class="hint" style="margin-top:8px">There's no web address to connect to, on purpose: Muriflora only answers the app that started it on this Mac, never a connection from the network, so assistants that only run in the cloud can't use it. Restart the app after adding it; if its tools don't show, check the app's MCP log for the command above.</p>
   </div>`)}
+
+  ${sec("access", `
+  <div class="card"><h2>Text size</h2><p class="hint">Makes everything in this window bigger or smaller. Also ⌘+ and ⌘− (View menu).</p>
+    <div class="field"><label for="x-textSize">Size <span id="textSizeVal">${Math.round((A().textSize || 1) * 100)}%</span></label>
+      <button class="btn small" data-text-step="-0.1" aria-label="Smaller text">A−</button>
+      <input type="range" id="x-textSize" min="0.8" max="2" step="0.05" value="${A().textSize || 1}" aria-valuetext="${Math.round((A().textSize || 1) * 100)} percent">
+      <button class="btn small" data-text-step="0.1" aria-label="Bigger text">A+</button>
+      <button class="btn ghost small" data-text-step="0">Reset</button></div>
+  </div>
+  <div class="card"><h2>Seeing</h2>
+    <div class="field"><label>More contrast<br><span class="pron">Darker text and borders. Also follows Increase Contrast in macOS.</span></label>${sw("x-contrast", A().contrast === "more")}</div>
+    <div class="field"><label>Easier reading<br><span class="pron">More space between letters, words and lines, and no italics. Can help with dyslexia and low vision.</span></label>${sw("x-spacing", A().spacing)}</div>
+    <div class="field"><label for="x-font">Font</label><select id="x-font">${[["default", "Standard"], ["verdana", "Verdana (wide, clear letters)"], ["mono", "Fixed-width"]].map(([k, n]) => `<option value="${k}" ${A().font === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+    <div class="field"><label>Larger buttons and rows<br><span class="pron">Bigger targets to click, for tremors or a trackpad that's hard to aim.</span></label>${sw("x-bigTargets", A().bigTargets)}</div>
+  </div>
+  <div class="card"><h2>Hearing</h2>
+    <div class="field"><label>Large live captions<br><span class="pron">While a meeting is being transcribed, the words being said right now show big and bold at the bottom, so you can follow along.</span></label>${sw("x-captions", A().captions)}</div>
+  </div>
+  <div class="card"><h2>Movement</h2>
+    <div class="field"><label>Reduce motion<br><span class="pron">No pulsing, blinking or smooth scrolling. Also follows Reduce Motion in macOS.</span></label>${sw("x-motion", A().motion === "reduce")}</div>
+    <div class="field"><label>Always show edit and delete buttons on transcript lines<br><span class="pron">Instead of only when the pointer is over a line.</span></label>${sw("x-showTools", A().showTools)}</div>
+  </div>
+  <div class="card"><h2>VoiceOver</h2><p class="hint">Turn VoiceOver on or off with ⌘F5.</p>
+    <div class="field"><label>Say when recording starts, pauses, resumes and stops</label>${sw("x-announceStatus", A().announceStatus)}</div>
+    <div class="field"><label>Read new transcript lines aloud as they're written<br><span class="pron">Only for the meeting that's open. Best with headphones, so Zoom doesn't hear it.</span></label>${sw("x-announceLines", A().announceLines)}</div>
+  </div>
+  <div class="card"><h2>Using the keyboard</h2><p class="hint">Everything in Muriflora works without a mouse.</p>
+    <ul class="keys">
+      <li><kbd>⌘P</kbd> find any command by typing · <kbd>⌘/</kbd> all shortcuts</li>
+      <li><kbd>Tab</kbd> moves between areas; in a transcript <kbd>↑</kbd><kbd>↓</kbd> move between lines, <kbd>↩</kbd> edits, <kbd>S</kbd> changes who said it, <kbd>⌫</kbd> deletes</li>
+      <li>In Settings: <kbd>↑</kbd><kbd>↓</kbd> pick a category, <kbd>→</kbd> or <kbd>↩</kbd> go into it, <kbd>Esc</kbd> back to the categories, <kbd>⌘F</kbd> search</li>
+      <li>Turn on <b>Keyboard navigation</b> in System Settings → Keyboard so Tab reaches every button.</li>
+    </ul>
+  </div>`)}
   <p class="hint nohits" hidden>No settings match.</p>
   </div></div></div>`;
 }
@@ -523,7 +676,10 @@ function filterSettings() {
   const q = ($("#setq")?.value || "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   const hit = el => { const t = el.textContent.toLowerCase(); return words.every(w => t.includes(w)); };
   let any = false;
-  document.querySelectorAll(".setnav [data-cat-pick]").forEach(b => b.classList.toggle("on", !q && b.dataset.catPick === ui.setCat));
+  document.querySelectorAll(".setnav [data-cat-pick]").forEach(b => {
+    const on = b.dataset.catPick === ui.setCat;
+    b.classList.toggle("on", !q && on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
+  });
   document.querySelectorAll(".setbody section").forEach(sec => {
     if (!q) {
       sec.hidden = sec.dataset.cat !== ui.setCat;
@@ -555,7 +711,9 @@ function syncSettings() {
   const s = ui.state.settings, page = $("#page");
   if (page.dataset.wired) {
     const st = $("#driveState"); if (st) st.innerHTML = (s.driveConnected ? '<span class="ok">✔︎ Connected</span>' : "Not connected") + (ui.state.driveStatus ? " · " + esc(ui.state.driveStatus) : "");
-    renderSnooze(); renderClaude(); renderNicks(); return;
+    renderSnooze(); renderClaude(); renderNicks();
+    const ts = $("#x-textSize"); if (ts && document.activeElement !== ts) { ts.value = A().textSize || 1; showTextSize(Number(ts.value)); }
+    return;
   }
   page.dataset.wired = "1";
   const send = values => post("settings", { values });
@@ -567,16 +725,48 @@ function syncSettings() {
       if (t.name === "notice") $(".offwarn").hidden = t.value !== "off";
       return;
     }
+    if (id.startsWith("x-")) {
+      const k = id.slice(2);
+      const v = k === "contrast" ? (t.checked ? "more" : "system") : k === "motion" ? (t.checked ? "reduce" : "system")
+        : t.type === "checkbox" ? t.checked : t.type === "range" ? Number(t.value) : t.value;
+      setA11y({ [k]: v }); return;
+    }
     if (id.startsWith("a-")) {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
-    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess"].includes(id)) send({ [id]: t.checked });
+    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess", "earlyReleases"].includes(id)) send({ [id]: t.checked });
     if (["audioDays", "transcriptDays", "soundDelay", "noticeLookback"].includes(id)) send({ [id]: Number(t.value) });
     if (id === "noticeText") send({ noticeText: t.value });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });
   });
-  page.addEventListener("keydown", e => { if (e.target.id === "nickAdd" && e.key === "Enter") { e.preventDefault(); addNick(); } });
+  page.addEventListener("input", e => { if (e.target.id === "x-textSize") showTextSize(Number(e.target.value)); });
+  page.addEventListener("click", e => { const b = e.target.closest("[data-text-step]"); if (b) post("textStep", { by: Number(b.dataset.textStep) }); });
+  page.addEventListener("keydown", e => {
+    if (e.target.id === "nickAdd" && e.key === "Enter") { e.preventDefault(); addNick(); return; }
+    const tab = e.target.closest?.("[data-cat-pick]");
+    if (tab) {
+      const tabs = [...document.querySelectorAll(".setnav [data-cat-pick]")], i = tabs.indexOf(tab);
+      const pick = j => { const t = tabs[(j + tabs.length) % tabs.length]; ui.setCat = t.dataset.catPick; $("#setq").value = ""; filterSettings(); t.focus(); };
+      if (e.key === "ArrowDown") { e.preventDefault(); pick(i + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); pick(i - 1); }
+      else if (e.key === "Home") { e.preventDefault(); pick(0); }
+      else if (e.key === "End") { e.preventDefault(); pick(tabs.length - 1); }
+      else if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); firstControl(document.querySelector(`.setbody section[data-cat="${ui.setCat}"]`))?.focus(); }
+      return;
+    }
+    if (e.target.id === "setq" && (e.key === "ArrowDown" || e.key === "Enter")) {
+      e.preventDefault();
+      if ($("#setq").value.trim()) firstControl(document.querySelector(".setbody"))?.focus();
+      else document.querySelector(`.setnav [data-cat-pick="${ui.setCat}"]`)?.focus();
+      return;
+    }
+    // from inside a section, ← (outside text boxes) or esc goes back to the categories
+    if ((e.key === "Escape" || (e.key === "ArrowLeft" && !e.target.closest("input[type=text], input[type=number], input[type=search], input[type=password], textarea, select, input[type=range]")))
+        && e.target.closest(".setbody") && !e.target.closest(".radios")) {
+      e.preventDefault(); document.querySelector(`.setnav [data-cat-pick="${ui.setCat}"]`)?.focus();
+    }
+  });
   page.addEventListener("input", e => {
     if (e.target.id === "setq") filterSettings();
     if (e.target.id === "noticeText") $("#noticePreview").textContent = e.target.value.trim() || s.noticeDefault;
@@ -673,14 +863,14 @@ function aboutHTML() {
   const a = ui.state?.app || {};
   const built = [a.build && "build " + esc(a.build), a.commit && "commit " + esc(a.commit)].filter(Boolean).join(" · ");
   const upd = a.update
-    ? `<p><b>Muriflora ${esc(a.update.version)} is available.</b> You have ${esc(a.version)}.</p>
+    ? `<p><b>${esc(a.updateStatus || `Muriflora ${a.update.version} is available.`)}</b> You have ${esc(a.version)}.</p>
        ${a.update.notes ? `<div class="notes-pre">${esc(a.update.notes)}</div>` : ""}
        <p>${a.installing ? `<b>Installing ${esc(a.installing)}…</b> This takes a few minutes; Muriflora reopens by itself when it's done.`
-          : a.canInstall ? `<button class="btn primary" id="installUpd">Install ${esc(a.update.version)} now</button> <a href="#" data-url="${esc(a.update.url)}" style="margin-left:8px">What's new</a>`
+          : a.canInstall ? `<button class="btn primary" id="installUpd">${a.updateVerb === "Switch to" ? "Switch to" : "Install"} ${esc(a.update.version)} now</button> <a href="#" data-url="${esc(a.update.url)}" style="margin-left:8px">What's new</a>`
           : `<button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button>`}</p>`
     : `<p>${esc(a.updateStatus || "")}${a.lastChecked ? ` <span class="pron">Last checked ${esc(new Date(a.lastChecked).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}.</span>` : ""}</p>`;
   return `<div class="wrap about">
-  <div class="top">${LOGO()}<h1>Muriflora</h1><div class="ver">Version ${esc(a.version || "")} <span class="beta">beta</span>${built ? " (" + built + ")" : ""}</div>
+  <div class="top">${LOGO()}<h1>Muriflora</h1><div class="ver">Version ${esc(a.version || "")} <span class="beta">${a.earlyBuild ? "early release" : "beta"}</span>${built ? " (" + built + ")" : ""}</div>
     <p class="tagline">Meeting transcripts with real names, made on your Mac.</p></div>
 
   <div class="card"><h2>This is a beta</h2>
@@ -692,6 +882,7 @@ function aboutHTML() {
     ${a.repo ? `<a href="#" data-url="https://github.com/${esc(a.repo)}" style="margin-left:10px">github.com/${esc(a.repo)}</a>` : ""}</p>
     ${a.installError ? `<p class="bad">${esc(a.installError)}</p>` : ""}
     <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: Muriflora tells you about new versions and you choose when to install. On: it installs them by itself when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
+    <div class="field"><label>Get early releases<br><span class="pron">New features as soon as they're ready, before everyone else. They're less tested, so something is more likely to break. Switch this off any time to go back to the regular release.</span></label>${sw("earlyReleasesAbout", a.channel === "early")}</div>
     <p class="pron">${a.canInstall ? "Updates are built from the copy of the code this app was installed from." : "This copy wasn't installed from a git checkout, so updates are only announced."} Checking sends nothing about you or your meetings.</p></div>
 
   <div class="card"><h2>The name</h2>
@@ -711,7 +902,10 @@ function aboutHTML() {
     <p class="pron">Meetings are kept in your Documents folder, in Muriflora.</p></div>
   </div>`;
 }
-document.addEventListener("change", e => { if (e.target.id === "autoUpdateAbout") post("settings", { values: { autoUpdate: e.target.checked } }); });
+document.addEventListener("change", e => {
+  if (e.target.id === "autoUpdateAbout") post("settings", { values: { autoUpdate: e.target.checked } });
+  if (e.target.id === "earlyReleasesAbout") post("settings", { values: { earlyReleases: e.target.checked } });
+});
 document.addEventListener("click", e => {
   if (e.target.id === "installUpd") { e.target.disabled = true; e.target.textContent = "Installing…"; post("installUpdate"); }
   const u = e.target.closest("[data-url]"); if (u) { e.preventDefault(); post("openURL", { url: u.dataset.url }); }
@@ -755,9 +949,14 @@ function commands(all = false) {
     ["Muriflora", "Command palette", "⌘P", () => all, () => setTimeout(() => openPalette(), 0), "commands"],
     ["Muriflora", "Settings", "⌘,", null, () => go("settings"), "preferences options"],
     ["Muriflora", "Connect an AI assistant", "", null, () => { ui.setCat = "assistants"; go("settings"); }, "claude chatgpt codex mcp nickname"],
+    ["Muriflora", "Accessibility options", "", null, () => { ui.setCat = "access"; go("settings"); }, "a11y voiceover contrast motion dyslexia captions bigger text font"],
+    ["Text", "Bigger text", "⌘+", null, () => post("textStep", { by: 0.1 }), "zoom larger font size"],
+    ["Text", "Smaller text", "⌘−", null, () => post("textStep", { by: -0.1 }), "zoom font size"],
+    ["Text", "Actual text size", "", () => (A().textSize || 1) !== 1, () => post("textStep", { by: 0 }), "zoom reset font size"],
     ["Muriflora", "Keyboard shortcuts", "⌘/", null, () => setTimeout(() => openPalette("keys"), 0)],
     ["Muriflora", "Report a problem or idea", "", null, () => go("feedback")],
     ["Muriflora", "About Muriflora", "", null, () => go("about")],
+    ["Muriflora", "Check for updates", "", null, () => { go("about"); post("checkUpdates"); }, "update version early release beta"],
     ...(st.themes || []).map(t => ["Color scheme", t.name, "", () => st.theme !== t.id, () => { document.documentElement.dataset.theme = t.id; post("settings", { values: { theme: t.id } }); }, "theme colors"]),
     ...[["system", "Match system"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => ["Appearance", n, "", () => st.appearance !== k, () => post("settings", { values: { appearance: k } }), "theme mode dark light"]),
   ];
@@ -849,6 +1048,7 @@ document.addEventListener("keydown", e => {
   const typing = e.target.closest("textarea, input, [contenteditable]");
   if (e.metaKey && !e.altKey && (e.key === "p" || e.key === "P" || e.key === "k")) { e.preventDefault(); openPalette(); return; }
   if (e.metaKey && e.key === "/") { e.preventDefault(); openPalette("keys"); return; }
+  if (e.metaKey && e.key === "+") { e.preventDefault(); post("textStep", { by: 0.1 }); return; }   // ⌘= is the menu's
   // in the sidebar search: ↓ goes to the list, ↩ opens the first match
   if (e.target.id === "q" && (e.key === "ArrowDown" || e.key === "Enter")) {
     e.preventDefault(); const first = document.querySelector("#list .item"); if (!first) return;

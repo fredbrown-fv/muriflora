@@ -35,7 +35,9 @@ fi
 # 2. code
 if [[ -d "$SRC/.git" ]]; then
   step "Updating the code in $SRC"
-  git -C "$SRC" pull --ff-only --quiet
+  # (an early release may have left the copy ahead of main: then start it again from main)
+  git -C "$SRC" fetch --quiet --tags --force origin
+  git -C "$SRC" pull --ff-only --quiet 2>/dev/null || git -C "$SRC" checkout --quiet --force -B main origin/main
 else
   step "Downloading Muriflora to $SRC"
   mkdir -p "${SRC:h}"

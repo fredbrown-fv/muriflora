@@ -43,6 +43,8 @@ Muriflora checks this repository's releases when it starts and once a day. When 
 
 To have updates install themselves instead, turn on Settings → **Keep Muriflora up to date automatically**: new versions then install while nothing is being recorded. A version that fails to build is retried after a day; the log is in `~/Library/Logs/Muriflora/update.log`. Running the installer again also updates.
 
+**Early releases.** Turn on Settings → **Get early releases** (or the same switch on the About page) to get new features as soon as they're out, before everyone else. They're less tested, so something is more likely to break; please [report it](#feedback) when it does. Switch it off to go back: Muriflora then offers **Switch to …**, the current regular release, and you're never offered early releases again unless you switch it back on. Early releases show as `0.7.0-beta.1` and so on; when that version is ready for everyone it comes out as plain `0.7.0`, which early users get too.
+
 ### From a clone
 
 ```bash
@@ -136,9 +138,9 @@ Fixes are saved apart from the recording, in `edits.json`, so editing during a l
 
 **Permissions** survive rebuilds because `make-app.sh` signs with the local certificate "Muriflora Local Signing". To reset just this app's permissions: `tccutil reset All local.muriflora.app`. The certificate is made once with `openssl` and imported into the login keychain; without it, `make-app.sh` signs ad hoc.
 
-**Menus:** File (start/stop ⌘R/⌘., pause ⌥⌘P, find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme), Go (⌘[ and ⌘] for newer and older meetings, ⌘L the meeting being recorded), and Help.
+**Menus:** File (start/stop ⌘R/⌘., pause ⌥⌘P, find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme; bigger and smaller text ⌘+ / ⌘−), Go (⌘[ and ⌘] for newer and older meetings, ⌘L the meeting being recorded), and Help.
 
-**Keyboard.** ⌘P (or ⇧⌘P, or ⌘K) opens the command palette: type a few letters of a command or a meeting (title, person or day), ↑↓ to choose, ↩ to run, esc to close. Each command shows its shortcut on the right, so you can skip the palette next time. ⌘/ (Help → Keyboard Shortcuts) lists every shortcut; ones that don't apply right now are dimmed. In the sidebar search, ↓ moves into the list and ↩ opens the first match; in the list, ↑↓ move and ↩ opens.
+**Keyboard.** ⌘P (or ⇧⌘P, or ⌘K) opens the command palette: type a few letters of a command or a meeting (title, person or day), ↑↓ to choose, ↩ to run, esc to close. Each command shows its shortcut on the right, so you can skip the palette next time. ⌘/ (Help → Keyboard Shortcuts) lists every shortcut; ones that don't apply right now are dimmed. In the sidebar search, ↓ moves into the list and ↩ opens the first match; in the list, ↑↓ move and ↩ opens. In a transcript, Tab reaches the lines: ↑↓ (or j/k) move between them, ↩ edits, S changes who said it, ⌫ deletes. In Settings, ↑↓ pick a category, → or ↩ go into it, esc goes back, ⌘F searches.
 
 | Do | Keys |
 |---|---|
@@ -154,6 +156,21 @@ Fixes are saved apart from the recording, in `edits.json`, so editing during a l
 | Undo a transcript fix | ⌘Z |
 | Settings | ⌘, |
 | Command palette / all shortcuts | ⌘P / ⌘/ |
+| Bigger / smaller / actual text size | ⌘+ / ⌘− / View menu |
+
+### Accessibility
+
+Built in for everyone: everything works from the keyboard, with a visible focus ring; VoiceOver hears a name for every button and switch, and is told when recording starts, pauses, resumes and stops; Muriflora follows **Increase Contrast** and **Reduce Motion** from macOS.
+
+**Settings → Accessibility** (or Help → Accessibility Options…) adds:
+
+- **Text size** 80–200% for the whole window (also ⌘+ / ⌘−).
+- **More contrast**: darker text, hints and borders.
+- **Easier reading**: wider letter, word and line spacing and no italics (WCAG text spacing), which can help with dyslexia and low vision; and a choice of font (Verdana or fixed-width).
+- **Larger buttons and rows** (44-point targets), for tremors or hard-to-aim pointers.
+- **Large live captions**: while a meeting is transcribed, the words being said right now show big at the bottom, for people who are deaf or hard of hearing.
+- **Reduce motion** and **always show the edit and delete buttons** on transcript lines.
+- **VoiceOver**: have new transcript lines read aloud as they're written (off by default; use headphones so Zoom doesn't hear it).
 
 **About** (Muriflora menu, menu-bar icon, or the sidebar footer) shows the version and build, explains the name, and checks for updates. Updates come from the GitHub releases of the repo the app was built from (`make-app.sh` reads it from the git remote); with no remote, the check says so. It checks once a day and shows "Update to…" in the menus when there is one.
 
@@ -233,6 +250,17 @@ Add `--no-summary` to skip the notes. Set `MURIFLORA_CLAUDE_MODEL` to choose the
 - Zoom updates may change how its window is laid out. If names stop appearing, use `probe --raw` to see what changed.
 - Only chat that comes in while the panel is open is captured (Zoom only builds the rows on screen). Threaded replies aren't captured.
 - The app is signed with a certificate made on your own Mac, so each person builds it themselves; there's no download.
+
+## Releasing (for maintainers)
+
+Work happens on the `next` branch; `main` is what everyone gets (the installer clones it).
+
+```bash
+tools/release.sh early 0.7.0-beta.1        # pre-release from next: only people with early releases on get it
+tools/release.sh regular 0.7.0             # merges next into main and releases it to everyone
+```
+
+Each takes an optional notes file as a third argument (otherwise GitHub writes notes from the commits). The script sets the version in `tools/make-app.sh`, commits, tags, pushes and publishes the GitHub release; early ones are marked pre-release, which the app's update check (and versions before 0.7, which only read the "latest" release) skip unless early releases are on. To pull an early release that's broken, delete it on GitHub or publish the next one.
 
 ## Feedback
 

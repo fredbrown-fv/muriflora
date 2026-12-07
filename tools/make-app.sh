@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --quiet -Xswiftc -suppress-warnings   # errors still show
 APP=~/Applications/Muriflora.app
-VERSION=${MURIFLORA_VERSION:-0.6.0}   # override only to test updates
+VERSION=${MURIFLORA_VERSION:-0.7.0}   # override only to test updates
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "")
 [ -n "$(git status --porcelain 2>/dev/null)" ] && [ -n "$COMMIT" ] && COMMIT="$COMMIT+"
@@ -38,7 +38,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Muriflora</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION%%-*}</string>
+  <key>MurifloraVersion</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>MurifloraCommit</key><string>$COMMIT</string>
   <key>MurifloraRepo</key><string>$REPO</string>

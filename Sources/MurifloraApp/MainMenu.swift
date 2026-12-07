@@ -10,7 +10,7 @@ extension AppDelegate {
         let app = main.sub("Muriflora")
         app.add("About Muriflora") { [unowned self] in showPage("about") }
         app.add("Check for Updates…", dynamicTitle: {
-            Updates.shared.available.map { "Update to \($0.version)…" } ?? "Check for Updates…"
+            Updates.shared.available.map { "\(Updates.shared.updateVerb) \($0.version)…" } ?? "Check for Updates…"
         }) { [unowned self] in
             showPage("about")
             if Updates.shared.available != nil && Updates.shared.canInstall { Updates.shared.install() }
@@ -86,6 +86,10 @@ extension AppDelegate {
             theme.add(t.name, checked: { Prefs.shared.theme == t.id }) { [unowned self] in Prefs.shared.theme = t.id; refresh() }
         }
         view.sep()
+        view.add("Bigger Text", key: "=") { [unowned self] in web.stepTextSize(0.1) }   // ⌘+ too (the page catches it)
+        view.add("Smaller Text", key: "-") { [unowned self] in web.stepTextSize(-0.1) }
+        view.add("Actual Text Size", dynamicTitle: { "Actual Text Size (\(Int((Prefs.shared.textSize * 100).rounded()))%)" }) { [unowned self] in web.stepTextSize(0) }
+        view.sep()
         view.std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), key: "f", mods: [.command, .control])
 
         // Go
@@ -119,6 +123,7 @@ extension AppDelegate {
         help.add("Muriflora on GitHub", hidden: { Updates.shared.repoURL == nil }) {
             if let u = Updates.shared.repoURL { NSWorkspace.shared.open(u) }
         }
+        help.add("Accessibility Options…") { [unowned self] in showPage("settings"); web.send("settingsCat", ["cat": "access"]) }
         help.add("Keyboard Shortcuts", key: "/") { [unowned self] in showWindow(); web.send("palette", ["mode": "keys"]) }
         help.add("Report a Problem or Idea…") { [unowned self] in showPage("feedback") }
         help.sep()

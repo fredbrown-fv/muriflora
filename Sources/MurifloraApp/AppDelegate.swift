@@ -221,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if let v = Updates.shared.installing {
                 b.label("Installing Muriflora \(v)…", symbol: "arrow.down.circle")
             } else {
-                b.action("Update to Muriflora \(u.version)…", symbol: "arrow.down.circle") {
+                b.action("\(Updates.shared.updateVerb) Muriflora \(u.version)…", symbol: "arrow.down.circle") {
                     if Updates.shared.canInstall { Updates.shared.install() } else { NSWorkspace.shared.open(u.url) }
                 }
             }
