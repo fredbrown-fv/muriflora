@@ -444,11 +444,11 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .settings .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
 .field { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .field:first-of-type { border-top: 0; }
-.field label { flex: 1; }
+.field label:not(.switch) { flex: 1; }
 .field input[type=text], .field input[type=password], .field input[type=number], .field select { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); min-width: 220px; }
 .field input[type=number] { min-width: 90px; width: 90px; }
 .field input[type=range] { width: 180px; accent-color: var(--primary); }
-.switch { position: relative; width: 42px; height: 24px; flex: none; }
+.switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
 .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }

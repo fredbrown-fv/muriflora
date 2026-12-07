@@ -118,7 +118,7 @@ function firstControl(root) {
 function labelThings(root) {
   root.querySelectorAll("button[title]:not([aria-label])").forEach(b => { if (!/[a-z]{2}/i.test(b.textContent)) b.setAttribute("aria-label", b.title); });
   root.querySelectorAll(".switch input:not([aria-label])").forEach(i => {
-    const lab = i.closest(".field")?.querySelector("label");
+    const lab = i.closest(".field")?.querySelector("label:not(.switch)");
     if (lab) { const t = lab.cloneNode(true); t.querySelectorAll(".pron").forEach(x => x.remove()); i.setAttribute("aria-label", t.textContent.trim()); }
     i.setAttribute("role", "switch");
   });
@@ -551,7 +551,8 @@ function hidePop() {
 }
 
 // ---------- settings ----------
-const sw = (id, on) => `<span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></span>`;
+// a label, so clicking anywhere on the switch toggles its checkbox
+const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label>`;
 
 // Settings: categories on the left, a search box above them. All sections are in the page; the search shows
 // matching rows from every section, otherwise only the chosen section shows.
