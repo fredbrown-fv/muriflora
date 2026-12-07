@@ -23,3 +23,15 @@ Write your own script: `me NAME`, `voice NAME = VOICE` (any `say -v '?'` voice),
 `GAP | NAME | TEXT` lines. See `standup.txt`.
 
 For a live Zoom check with real guests, see `tools/zoom-test`.
+
+## Your mic track and the call's sound
+
+The mic is recorded through macOS's voice processing, which removes whatever is playing through the speakers (the
+call) from `me.caf`, so the call no longer gets transcribed under your name. It also evens out your level. The recorder log
+shows `mic: voice processing …`; if it can't start, recording falls back to the plain mic and says so. `record --raw-mic`
+records the plain mic on purpose.
+
+- `echo DIR [--from S] [--seconds N] [--words]`: how many words in that stretch of `me.caf` are the call. A plain mic
+  without headphones is mostly call; with voice processing it should be at most a few words.
+- `echo-probe [--seconds N] [--out DIR]`: during a call, records the plain mic, the voice-processed mic and Zoom side by
+  side, to compare.

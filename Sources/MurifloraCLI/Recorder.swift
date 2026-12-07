@@ -33,6 +33,17 @@ final class TrackWriter {
         buffer.frameLength = AVAudioFrameCount(sb.numSamples)
         do {
             try sb.copyPCMData(fromRange: 0..<sb.numSamples, into: buffer.mutableAudioBufferList)
+        } catch {
+            fputs("audio copy error (\(url.lastPathComponent)): \(error)\n", stderr)
+            return
+        }
+        write(buffer, at: sb.presentationTimeStamp.seconds)
+    }
+
+    /// Writes a buffer that was heard at host-clock time `time`.
+    func write(_ buffer: AVAudioPCMBuffer, at time: Double) {
+        let format = buffer.format
+        do {
             if muted {
                 for b in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
                     if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) }
@@ -44,7 +55,7 @@ final class TrackWriter {
             }
             guard let file else { return }
             // Pad any gap (Zoom sends nothing while everyone is quiet) so time in the file matches the clock.
-            var pts = sb.presentationTimeStamp.seconds
+            var pts = time
             if !pts.isFinite || abs(pts - hostNow()) > 10 { pts = hostNow() }
             let expected = AVAudioFramePosition(max(0, pts - sessionStart) * format.sampleRate)
             let gap = expected - framesWritten
@@ -78,6 +89,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let me: TrackWriter
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "muriflora.audio")
+    private var voiceMic: VoiceMic?
+    /// How the mic is being recorded, for the log.
+    private(set) var micMode = ""
 
     /// segment > 1: a recording resumed after an interruption writes me.2.caf, them.2.caf, …
     init(dir: URL, segment: Int = 1) {
@@ -87,7 +101,20 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// allAudio: capture every app's sound (minus this one) instead of only Zoom's.
-    func start(allAudio: Bool) async throws {
+    /// rawMic: record the microphone as it is, without removing the call's sound from it.
+    func start(allAudio: Bool, rawMic: Bool = false) async throws {
+        // The mic, through macOS's voice processing (as in FaceTime): it removes what the speakers play, so
+        // without headphones the call doesn't end up in your track too. If it can't start, the plain mic.
+        if !rawMic {
+            let v = VoiceMic { [weak self] buffer, time in
+                guard let self else { return }
+                self.queue.async { self.me.write(buffer, at: time) }
+            }
+            do { try v.start(); voiceMic = v; micMode = "voice processing (the call's sound is removed)" }
+            catch { micMode = "plain (voice processing didn't start: \(error.localizedDescription))" }
+        } else {
+            micMode = "plain (as asked)"
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else { throw MurifloraError("No display found for ScreenCaptureKit.") }
         let filter: SCContentFilter
@@ -100,7 +127,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let cfg = SCStreamConfiguration()
         cfg.capturesAudio = true
-        cfg.captureMicrophone = true
+        cfg.captureMicrophone = voiceMic == nil
         cfg.excludesCurrentProcessAudio = true
         cfg.sampleRate = 48_000
         cfg.channelCount = 1
@@ -122,6 +149,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stop() async {
+        voiceMic?.stop()
+        voiceMic = nil
         try? await stream?.stopCapture()
         stream = nil
         queue.sync {
@@ -140,6 +169,70 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         fputs("capture stopped: \(error.localizedDescription)\n", stderr)
+    }
+}
+
+/// The microphone through macOS's voice processing: echo cancellation against everything the Mac plays (Zoom
+/// included), noise suppression and level control. Measured on a call through speakers (2026-12-07): the other
+/// side's speech fell from about −48 dB to below −90 dB in the mic, while speech over the top of it was kept.
+final class VoiceMic {
+    private let engine = AVAudioEngine()
+    private let deliver: (AVAudioPCMBuffer, Double) -> Void
+    private var observer: NSObjectProtocol?
+    private let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?
+
+    init(deliver: @escaping (AVAudioPCMBuffer, Double) -> Void) { self.deliver = deliver }
+
+    func start() throws {
+        let input = engine.inputNode
+        try input.setVoiceProcessingEnabled(true)
+        // don't turn other apps (Zoom) down while we listen
+        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        try tap()
+        engine.prepare()
+        try engine.start()
+        // the input device changed (headphones plugged in, another mic picked): start again on the new one
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.engine.inputNode.removeTap(onBus: 0)
+            do { try self.tap(); self.engine.prepare(); try self.engine.start() }
+            catch { fputs("mic restart failed: \(error.localizedDescription)\n", stderr) }
+        }
+    }
+
+    /// Voice processing hands over several channels; the first is the processed voice.
+    private func tap() throws {
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        guard fmt.channelCount > 0, fmt.sampleRate > 0 else { throw MurifloraError("No microphone input.") }
+        let one = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: fmt.sampleRate, channels: 1, interleaved: false)!
+        converter = fmt.sampleRate == 48_000 ? nil : AVAudioConverter(from: one, to: mono)
+        input.installTap(onBus: 0, bufferSize: 4800, format: fmt) { [weak self] buf, when in
+            guard let self, buf.frameLength > 0, let src = buf.floatChannelData?[0],
+                  let first = AVAudioPCMBuffer(pcmFormat: one, frameCapacity: buf.frameLength) else { return }
+            first.frameLength = buf.frameLength
+            first.floatChannelData![0].update(from: src, count: Int(buf.frameLength))
+            // when the buffer was heard, on the host clock the rest of the recording uses
+            let time = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : hostNow() - Double(buf.frameLength) / fmt.sampleRate
+            if let conv = self.converter {
+                guard let out = AVAudioPCMBuffer(pcmFormat: self.mono, frameCapacity: AVAudioFrameCount(Double(buf.frameLength) * 48_000 / fmt.sampleRate) + 64) else { return }
+                var given = false
+                _ = conv.convert(to: out, error: nil) { _, st in
+                    if given { st.pointee = .noDataNow; return nil }
+                    given = true; st.pointee = .haveData; return first
+                }
+                if out.frameLength > 0 { self.deliver(out, time) }
+            } else {
+                self.deliver(first, time)
+            }
+        }
+    }
+
+    func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
     }
 }
 

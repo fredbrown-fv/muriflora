@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import CoreGraphics
@@ -22,7 +23,7 @@ usage: muriflora-cli <command> [options]
   check                     Show permissions, Zoom and speech-model status (changes nothing)
   probe [--raw]             Read Zoom's meeting window once (--raw dumps its accessibility tree)
   watch                     Print who Zoom shows as talking, live (Ctrl-C to stop)
-  record [--out DIR] [--all-audio] [--install-model] [--no-summary]
+  record [--out DIR] [--all-audio] [--raw-mic] [--install-model] [--no-summary]
                             Record mic + Zoom audio, transcribing live (events.jsonl), with Zoom's chat
                             and joins/leaves; on Ctrl-C write transcript.md, chat.md, then notes (summary.md)
   transcribe SESSION_DIR [--install-model] [--no-summary]
@@ -47,6 +48,13 @@ usage: muriflora-cli <command> [options]
   simulate DIR [--segment N] [--from S] [--seconds N] [--speed 4] [--out NAME]
                             Play a meeting's audio through live transcription, as during the call (DIR/NAME)
   score DIR [--sim NAME]    Echo duplicates, and against truth.json: word errors and wrong names
+  echo DIR [--from S] [--seconds N] [--words]
+                            How many words in a stretch of the mic track are the call coming through the speakers
+  echo-probe [--seconds N] [--out DIR]
+                            During a call: record the plain mic, the voice-processed mic and Zoom side by side
+
+  The mic is recorded through macOS's voice processing, which removes the call's sound from it (no headphones
+  needed). --raw-mic records it as it is.
   mcp                       Read-only MCP server (stdio) so Claude can list, search and read your meetings
 
 Notes use the Claude Code CLI (`claude -p`) and your existing Claude sign-in.
@@ -238,7 +246,8 @@ func record() async {
     } catch {
         print("(Live transcription unavailable: \(error.localizedDescription). The transcript will be written after the call.)")
     }
-    do { try await recorder.start(allAudio: flag("--all-audio")) } catch { fail("Couldn't start recording: \(error.localizedDescription)") }
+    do { try await recorder.start(allAudio: flag("--all-audio"), rawMic: flag("--raw-mic")) } catch { fail("Couldn't start recording: \(error.localizedDescription)") }
+    print("◇ mic: \(recorder.micMode)")
 
     let timelineURL = dir.appendingPathComponent("timeline.jsonl")
     // a resumed recording adds to the timeline: the earlier piece's speaker marks are still needed to re-transcribe it
@@ -695,6 +704,62 @@ case "simulate":
                                speed: Double(option("--speed") ?? "4") ?? 4)
     } catch { fail("\(error)") }
     Score.run(dir: dir, events: out.appendingPathComponent("events.jsonl"))
+case "echo-probe":   // record the raw mic, the mic through Apple's voice processing, and Zoom, side by side
+    let out = URL(fileURLWithPath: option("--out") ?? FileManager.default.temporaryDirectory.appendingPathComponent("mf-probe").path)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let secs = Double(option("--seconds") ?? "60") ?? 60
+    let rec = Recorder(dir: out)
+    try await rec.start(allAudio: false, rawMic: true)
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    try input.setVoiceProcessingEnabled(true)
+    input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+    let fmt = input.outputFormat(forBus: 0)
+    let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: fmt.sampleRate, channels: 1, interleaved: false)!
+    let vpFile = try AVAudioFile(forWriting: out.appendingPathComponent("vp.caf"), settings: mono.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+    let vpStart = hostNow() - rec.sessionStart
+    input.installTap(onBus: 0, bufferSize: 4800, format: fmt) { buf, _ in
+        // keep channel 0 (voice processing may hand over more than one)
+        guard let m = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buf.frameLength) else { return }
+        m.frameLength = buf.frameLength
+        m.floatChannelData![0].update(from: buf.floatChannelData![0], count: Int(buf.frameLength))
+        try? vpFile.write(from: m)
+    }
+    try engine.start()
+    print(String(format: "recording %.0f s: raw mic, voice-processed mic (%.0f Hz, %d ch, starts %.2f s in) and Zoom → %@", secs, fmt.sampleRate, fmt.channelCount, vpStart, out.path))
+    try await Task.sleep(for: .seconds(secs))
+    engine.stop(); input.removeTap(onBus: 0)
+    await rec.stop()
+    try? "{\"vpStart\": \(vpStart)}".write(to: out.appendingPathComponent("probe.json"), atomically: true, encoding: .utf8)
+    print("done")
+case "echo":   // how much of the call got into a meeting's mic track
+    guard args.count > 1 else { fail("usage: muriflora-cli echo DIR [--from S] [--seconds N] [--words] [--mic FILE --mic-start S]") }
+    let d = URL(fileURLWithPath: args[1])
+    let from = Double(option("--from") ?? "0") ?? 0, secs = Double(option("--seconds") ?? "120") ?? 120
+    // a meeting recorded in pieces (me.caf, me.2.caf…): the piece that holds `from`
+    let piece = Segments.load(d).pieces.last { $0.offset <= from } ?? Segments.load(d).pieces[0]
+    // --mic FILE --mic-start S: compare another mic recording (e.g. the probe's vp.caf, which started S s in)
+    var mic = try Echo.read(option("--mic").map { d.appendingPathComponent($0) } ?? d.appendingPathComponent(Segments.file("me", piece.n)),
+                            from: max(0, from - piece.offset - (Double(option("--mic-start") ?? "0") ?? 0)), seconds: secs)
+    if let ms = Double(option("--mic-start") ?? ""), from < ms { mic = [Float](repeating: 0, count: Int((ms - from) * Echo.rate)) + mic }
+    let ref = try Echo.read(d.appendingPathComponent(Segments.file("them", piece.n)), from: from - piece.offset, seconds: secs)
+    guard mic.count > 16_000, ref.count > 16_000 else { fail("No audio there: the meeting's pieces are \(Segments.load(d).pieces.map { "\(Int($0.offset)) s" })") }
+    let tag = "\(getpid())", tmp = FileManager.default.temporaryDirectory
+    let rawURL = tmp.appendingPathComponent("mf-echo-mic-\(tag).caf"), themURL = tmp.appendingPathComponent("mf-echo-them-\(tag).caf")
+    try Echo.write(mic, to: rawURL); try Echo.write(ref, to: themURL)
+    defer { try? FileManager.default.removeItem(at: rawURL); try? FileManager.default.removeItem(at: themURL) }
+    fputs("transcribing Zoom's audio…\n", stderr)
+    let them = try await Transcriber.transcribe(themURL)
+    for (name, url) in [("mic", rawURL)] {
+        fputs("transcribing \(name)…\n", stderr)
+        let words = try await Transcriber.transcribe(url)
+        let mask = Merger.echoMask(me: words, them: them)
+        let echo = mask.filter { $0 }.count
+        print("\(name): \(words.count) words, \(echo) of them echo of the call")
+        if flag("--words") {
+            print("   " + zip(words, mask).map { $1 ? "[\($0.text)]" : $0.text }.joined(separator: " "))
+        }
+    }
 case "score":
     guard args.count > 1 else { fail("usage: muriflora-cli score DIR [--sim NAME]") }
     let dir = URL(fileURLWithPath: args[1])
