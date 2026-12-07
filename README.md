@@ -128,7 +128,7 @@ Each meeting has *Transcript* (default), *Transcript + chat*, *Chat* and *Notes*
 
 Fixes are saved apart from the recording, in `edits.json`, so editing during a live meeting is safe. `transcript.md` and the Google Doc are rewritten with them.
 
-**Settings** are grouped (General, Meetings & alerts, Telling people, Appearance, Storage & Drive, Claude) with a search box. They also cover how long to keep audio (default 7 days) and transcripts (default 1 year; old files go to the Trash), opening Zoom's chat panel, open at login, and Google Drive.
+**Settings** are grouped (General, Meetings & alerts, Telling people, Appearance, Storage & Drive, AI assistants) with a search box. They also cover how long to keep audio (default 7 days) and transcripts (default 1 year; old files go to the Trash), opening Zoom's chat panel, open at login, and Google Drive.
 
 **If the app or recorder dies mid-meeting**, it resumes the recording into the same meeting (a new audio segment; the transcript notes "Recording resumed after an interruption"). It waits 5, 20, then 60 s between tries and gives up after 3 failures, or 2 that die within a minute, and then writes the transcript from the audio it has. If the app itself crashes 3 times in 10 minutes it starts in safe mode and won't start or resume recordings by itself.
 
@@ -156,16 +156,20 @@ The secret and the sign-in token are kept in your login keychain.
 
 `index.json` in `~/Documents/Muriflora` lists every meeting, including ones whose local copy has aged out but which are still on Drive.
 
-## Use with Claude (MCP)
+## Use with Claude or another AI assistant (MCP)
 
-`muriflora-cli mcp` is a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It reads `~/Documents/Muriflora` and nothing else: it can't record, change files or reach the network. Tools:
+`muriflora-cli mcp` is a read-only [MCP](https://modelcontextprotocol.io) server over stdio, for Claude or any other assistant that speaks MCP. It reads `~/Documents/Muriflora` and nothing else: it can't record, change files or reach the network. Tools:
 
 - `list_meetings`: meetings newest first, filtered by date range or person.
 - `search`: meetings containing all the given words (title, people, notes, transcript, chat), with matching lines, times and speakers.
 - `get_meeting`: details, who talked how much, chat count, Drive link, and the notes.
 - `get_transcript`: what was said (`transcript`, `with_chat` or `chat`), with your fixes, in pages.
 
-**The app sets this up for you:** when Claude Code or Claude Desktop is installed but not connected, it shows *Let Claude read your meetings* with a **Connect** button. Settings → Use with Claude shows each one's status (and fixes it if the app has moved). For Claude Code it runs `claude mcp add`; for Claude Desktop it adds Muriflora to `claude_desktop_config.json`, keeping everything else (the old file is saved next to it as `claude_desktop_config.before-muriflora.json`), and offers to restart Claude Desktop. Help → Connect Claude to Your Meetings… gets you back there.
+**Names.** You can call it Muriflora, Flora or Muri: "check my Flora notes from standup". Settings → AI assistants → Names lets you remove Flora and Muri or add your own nicknames; Muriflora always works. The server tells the assistant these names when it connects, so a new name takes effect in your next chat or session.
+
+**Switching it off.** Settings → AI assistants → *Let AI assistants read my meetings*. While it's off the server offers no tools and answers that it's switched off, from the assistant's next question on, so nothing needs uninstalling. To remove it completely, remove `muriflora` from the assistant's MCP settings (`claude mcp remove muriflora` for Claude Code).
+
+**The app sets this up for you:** when Claude Code or Claude Desktop is installed but not connected, it shows *Let Claude read your meetings* with a **Connect** button. Settings → AI assistants → Connect to Claude shows each one's status (and fixes it if the app has moved). For Claude Code it runs `claude mcp add`; for Claude Desktop it adds Muriflora to `claude_desktop_config.json`, keeping everything else (the old file is saved next to it as `claude_desktop_config.before-muriflora.json`), and offers to restart Claude Desktop. Help → Connect Claude to Your Meetings… gets you back there.
 
 By hand, Claude Code (also the Code tab in the Claude app):
 

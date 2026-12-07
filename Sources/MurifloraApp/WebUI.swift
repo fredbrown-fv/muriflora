@@ -119,7 +119,9 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 "audioDays": s.audioDays, "transcriptDays": s.transcriptDays, "archiveDeletesDrive": s.archiveDeletesDrive,
                 "openChatPanel": s.openChatPanel, "driveEnabled": s.driveEnabled, "driveFolder": s.driveFolder,
                 "noticeMode": s.noticeMode.rawValue, "noticeLookback": s.noticeLookback, "noticeText": s.noticeText,
-                "noticeDefault": Settings.defaultNoticeText, "noticeLink": Settings.noticeLink,
+                "noticeDefault": Settings.defaultNoticeText,
+                "assistantAccess": s.assistantAccess, "nicknames": Settings.tidy(s.nicknames),
+                "defaultNicknames": Settings.defaultNicknames, "noticeLink": Settings.noticeLink,
                 "googleClientID": s.googleClientID, "hasSecret": Drive.shared.clientSecret != nil,
                 "driveConnected": Drive.shared.isConnected,
                 "startMode": Prefs.shared.startMode.rawValue, "soundDelay": Prefs.shared.soundDelay,
@@ -141,6 +143,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
             "lastChecked": u.lastChecked.map { Self.iso.string(from: $0) as Any } ?? NSNull(),
+            "mcpCommand": "\"\(Self.cliPath)\" mcp",
             "mcpAdd": "claude mcp add --scope user muriflora -- \"\(Self.cliPath)\" mcp",
             "mcpDesktop": "\"muriflora\": { \"command\": \"\(Self.cliPath)\", \"args\": [\"mcp\"] }",
         ]
@@ -368,6 +371,8 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["noticeMode"] as? String, let m = Settings.NoticeMode(rawValue: x) { s.noticeMode = m }
         if let x = v["noticeLookback"] as? Int { s.noticeLookback = min(1000, max(1, x)) }
         if let x = v["noticeText"] as? String { s.noticeText = x }
+        if let x = v["assistantAccess"] as? Bool { s.assistantAccess = x }
+        if let x = v["nicknames"] as? [String] { s.nicknames = Settings.tidy(x) }
         try? s.save()
         if let x = v["startMode"] as? String, let mode = Prefs.StartMode(rawValue: x) { Prefs.shared.startMode = mode }
         if let x = v["soundDelay"] as? Double { Prefs.shared.soundDelay = x }

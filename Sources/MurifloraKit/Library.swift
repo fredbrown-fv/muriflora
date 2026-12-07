@@ -47,6 +47,25 @@ public struct Settings: Codable, Equatable, Sendable {
     /// The same message with the link written out, where a linked word isn't possible.
     public var noticePlain: String { noticeMessage + " " + Settings.noticeLink }
 
+    /// AI assistants (Claude, or any MCP client) may read meetings through `muriflora-cli mcp`. Off: the server
+    /// offers no tools and says it's switched off, so no client config needs editing.
+    public var assistantAccess: Bool = true
+    /// Other names people use for Muriflora when asking an assistant ("check my Flora notes").
+    /// "Muriflora" itself is always understood.
+    public var nicknames: [String] = Settings.defaultNicknames
+    public static let defaultNicknames = ["Flora", "Muri"]
+    /// "Muriflora" and the nicknames, tidied: no blanks, no repeats (case ignored), at most 10 nicknames.
+    public var assistantNames: [String] { ["Muriflora"] + Settings.tidy(nicknames) }
+    public static func tidy(_ names: [String]) -> [String] {
+        var seen: Set<String> = ["muriflora"], out: [String] = []
+        for n in names {
+            let t = n.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: "")
+            guard !t.isEmpty, t.count <= 40, seen.insert(t.lowercased()).inserted else { continue }
+            out.append(t)
+        }
+        return Array(out.prefix(10))
+    }
+
     public init() {}
 
     public static func load() -> Settings {
@@ -76,6 +95,8 @@ public struct Settings: Codable, Equatable, Sendable {
         noticeMode = (try? c.decode(NoticeMode.self, forKey: .noticeMode)) ?? d.noticeMode
         noticeLookback = (try? c.decode(Int.self, forKey: .noticeLookback)) ?? d.noticeLookback
         noticeText = (try? c.decode(String.self, forKey: .noticeText)) ?? d.noticeText
+        assistantAccess = (try? c.decode(Bool.self, forKey: .assistantAccess)) ?? d.assistantAccess
+        nicknames = (try? c.decode([String].self, forKey: .nicknames)) ?? d.nicknames
         if noticeText == "📝 Muriflora is transcribing this meeting for my notes." { noticeText = d.noticeText }   // the 0.4 note
     }
 }

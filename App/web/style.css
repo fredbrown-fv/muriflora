@@ -475,3 +475,8 @@ ol { padding-left: 20px; } code { font-size: 12px; background: var(--sand); padd
 @keyframes blink { 50% { opacity: .2; } }
 .dot.paused { background: var(--muted); animation: none; }
 #now .grow { flex: 1; justify-content: center; }
+
+.nicks { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.nick { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-weight: 600; font-size: 13px; }
+.nick.fixed { padding-right: 12px; opacity: .75; }
+.nick .icon { padding: 0 4px; font-size: 15px; line-height: 1; }

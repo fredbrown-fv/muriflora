@@ -1,11 +1,12 @@
 import Foundation
 import MurifloraKit
 
-/// `muriflora-cli mcp`: a read-only Model Context Protocol server over stdin/stdout, so Claude (Claude Code,
-/// Claude Desktop) can list, search and read the meetings in ~/Documents/Muriflora. It never changes a file,
+/// `muriflora-cli mcp`: a read-only Model Context Protocol server over stdin/stdout, so an AI assistant (Claude
+/// Code, Claude Desktop, any MCP client) can list, search and read the meetings in ~/Documents/Muriflora.
+/// Settings → AI assistants can switch it off and add nicknames for Muriflora. It never changes a file,
 /// never records, and never touches the network. One JSON-RPC message per line, as MCP's stdio transport says.
 enum MCPServer {
-    static let version = "0.3"
+    static let version = "0.4"
 
     static func run() {
         while let line = readLine(strippingNewline: true) {
@@ -25,11 +26,14 @@ enum MCPServer {
                     "protocolVersion": asked,
                     "capabilities": ["tools": ["listChanged": false]],
                     "serverInfo": ["name": "muriflora", "title": "Muriflora meetings", "version": version],
-                    "instructions": instructions,
+                    "instructions": instructions(Settings.load()),
                 ])
             case "ping": reply(id: id, result: [:])
-            case "tools/list": reply(id: id, result: ["tools": tools])
+            case "tools/list": reply(id: id, result: ["tools": Settings.load().assistantAccess ? tools(Settings.load()) : []])
             case "tools/call":
+                guard Settings.load().assistantAccess else {
+                    reply(id: id, result: ["content": [["type": "text", "text": offText]], "isError": true]); continue
+                }
                 let name = params["name"] as? String ?? ""
                 let a = params["arguments"] as? [String: Any] ?? [:]
                 do {
@@ -44,19 +48,43 @@ enum MCPServer {
         }
     }
 
-    static let instructions = """
-    Muriflora keeps meeting transcripts made on this Mac from Zoom calls, with speaker names taken from Zoom, \
-    the meeting chat, joins and leaves, and notes Claude wrote when each meeting ended. Find meetings with \
-    list_meetings (by date or person) or search (words in titles, names, notes, transcripts and chat). Read \
-    a meeting's notes with get_meeting, and what was actually said with get_transcript. Notes are a summary; \
-    check the transcript before quoting someone or stating a number or decision. Times in transcripts are \
-    minutes:seconds from the start of the recording.
-    """
+    static let offText = "Muriflora's meetings are switched off for AI assistants. To turn them on: Muriflora → Settings → AI assistants."
+
+    /// "Muriflora (also called Flora or Muri)"
+    static func called(_ s: Settings) -> String {
+        let nick = Array(s.assistantNames.dropFirst())
+        guard !nick.isEmpty else { return "Muriflora" }
+        let list = nick.count == 1 ? nick[0] : nick.dropLast().joined(separator: ", ") + " or " + nick.last!
+        return "Muriflora (also called \(list))"
+    }
+
+    static func instructions(_ s: Settings) -> String {
+        guard s.assistantAccess else {
+            return offText + " Until then there are no tools; tell the user that if they ask about their meetings."
+        }
+        let names = s.assistantNames
+        let examples = names.dropFirst().prefix(2).map { "\"my \($0) notes\", \"ask \($0)\"" }.joined(separator: ", ")
+        return """
+        \(called(s)) keeps meeting transcripts made on this Mac from Zoom calls, with speaker names taken from \
+        Zoom, the meeting chat, joins and leaves, and notes written when each meeting ended. When the user says \
+        any of these names: \(names.joined(separator: ", "))\(examples.isEmpty ? "" : " (\(examples))"), they mean these \
+        meetings. Find meetings with list_meetings (by date or person) or search (words in titles, names, notes, \
+        transcripts and chat). Read a meeting's notes with get_meeting, and what was actually said with \
+        get_transcript. Notes are a summary; check the transcript before quoting someone or stating a number or \
+        decision. Times in transcripts are minutes:seconds from the start of the recording.
+        """
+    }
 
     // MARK: tools
 
     static let dateHelp = "YYYY-MM-DD (your local time zone), or an ISO 8601 date-time"
-    static let tools: [[String: Any]] = [
+    /// Each description starts with the names, so a client that finds tools by searching for words finds these.
+    static func tools(_ s: Settings) -> [[String: Any]] {
+        let who = called(s) + " meetings. "
+        return baseTools.map { t in var t = t; t["description"] = who + (t["description"] as? String ?? ""); return t }
+    }
+
+    static let baseTools: [[String: Any]] = [
         [
             "name": "list_meetings",
             "title": "List meetings",
@@ -87,7 +115,7 @@ enum MCPServer {
         [
             "name": "get_meeting",
             "title": "Get a meeting's notes",
-            "description": "Returns one meeting's details and notes: title, date and time, length, attendees, who spoke and how much, how many chat messages, a Google Doc link if there is one, and the notes Claude wrote at the end (summary, decisions, action items). Does not include the transcript: use get_transcript.",
+            "description": "Returns one meeting's details and notes: title, date and time, length, attendees, who spoke and how much, how many chat messages, a Google Doc link if there is one, and the notes written at the end (summary, decisions, action items). Does not include the transcript: use get_transcript.",
             "inputSchema": ["type": "object", "required": ["id"], "properties": [
                 "id": ["type": "string", "description": "Meeting id from list_meetings or search, e.g. 2026-12-04_1550."],
             ]],

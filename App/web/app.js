@@ -383,7 +383,7 @@ const SET_CATS = [
   ["telling", "💬", "Telling people"],
   ["look", "🎨", "Appearance"],
   ["storage", "🗂️", "Storage & Drive"],
-  ["claude", "🌼", "Claude"],
+  ["assistants", "🌼", "AI assistants"],
 ];
 const ALL_PARTY = "California, Florida, Illinois, Maryland, Massachusetts, Montana, New Hampshire, Pennsylvania and Washington";
 
@@ -474,14 +474,24 @@ function settingsHTML() {
       <li>Paste the client ID and secret above, then Connect.</li></ol></details>
   </div>`)}
 
-  ${sec("claude", `
-  <div class="card" id="claudeCard"><h2>Use with Claude</h2><p class="hint">Muriflora includes a read-only MCP server, so Claude can list, search and read your meetings and notes. It only reads your Muriflora folder: it can't record, change or send anything.</p>
+  ${sec("assistants", `
+  <div class="card"><h2>Meetings for AI assistants</h2><p class="hint">Muriflora includes a read-only MCP server, so Claude or any other assistant that uses MCP can list, search and read your meetings and notes. It only reads your Muriflora folder: it can't record, change or send anything.</p>
+    <div class="field"><label>Let AI assistants read my meetings<br><span class="pron">Switched off, assistants get no meetings from their next question on. Nothing to uninstall.</span></label>${sw("assistantAccess", s.assistantAccess)}</div>
+  </div>
+  <div class="card"><h2>Names</h2><p class="hint">What you can call Muriflora when you ask an assistant, as in “check my Flora notes” or “what did Muri hear in standup?”. Muriflora always works too.</p>
+    <div class="nicks" id="nicks"></div>
+    <div class="row" style="gap:8px;margin-top:10px"><input id="nickAdd" type="text" placeholder="Add a nickname" maxlength="40" style="flex:1"><button class="btn small" id="nickAddBtn">Add</button></div>
+    <p class="hint" style="margin-top:8px">Assistants learn new names when you start a new chat or session.</p>
+  </div>
+  <div class="card" id="claudeCard"><h2>Connect to Claude</h2>
     <div id="claudeRows"></div>
     <details><summary>Set it up by hand instead</summary>
       <p class="hint" style="margin-top:8px">Claude Code, in Terminal: <button class="btn small" data-copy="${esc(ui.state.app.mcpAdd)}">Copy</button></p>
       <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpAdd)}</code>
       <p class="hint" style="margin-top:8px">Claude Desktop: Settings → Developer → Edit Config, under <code>mcpServers</code>: <button class="btn small" data-copy="${esc(ui.state.app.mcpDesktop)}">Copy</button></p>
       <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
+      <p class="hint" style="margin-top:8px">Other MCP apps: run this command over stdio. <button class="btn small" data-copy="${esc(ui.state.app.mcpCommand)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpCommand)}</code>
     </details>
     <p class="hint" style="margin-top:10px">Then ask Claude things like “what did we decide in yesterday's planning meeting?” or “find where Ana talked about the budget”.</p>
   </div>`)}
@@ -526,7 +536,7 @@ function syncSettings() {
   const s = ui.state.settings, page = $("#page");
   if (page.dataset.wired) {
     const st = $("#driveState"); if (st) st.innerHTML = (s.driveConnected ? '<span class="ok">✔︎ Connected</span>' : "Not connected") + (ui.state.driveStatus ? " · " + esc(ui.state.driveStatus) : "");
-    renderSnooze(); renderClaude(); return;
+    renderSnooze(); renderClaude(); renderNicks(); return;
   }
   page.dataset.wired = "1";
   const send = values => post("settings", { values });
@@ -542,11 +552,12 @@ function syncSettings() {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
-    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate"].includes(id)) send({ [id]: t.checked });
+    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess"].includes(id)) send({ [id]: t.checked });
     if (["audioDays", "transcriptDays", "soundDelay", "noticeLookback"].includes(id)) send({ [id]: Number(t.value) });
     if (id === "noticeText") send({ noticeText: t.value });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });
   });
+  page.addEventListener("keydown", e => { if (e.target.id === "nickAdd" && e.key === "Enter") { e.preventDefault(); addNick(); } });
   page.addEventListener("input", e => {
     if (e.target.id === "setq") filterSettings();
     if (e.target.id === "noticeText") $("#noticePreview").textContent = e.target.value.trim() || s.noticeDefault;
@@ -567,9 +578,26 @@ function syncSettings() {
     const cp = e.target.closest("[data-copy]"); if (cp) { post("copy", { text: cp.dataset.copy }); cp.textContent = "Copied ✓"; }
     const cl = e.target.closest("[data-claude]"); if (cl) { cl.disabled = true; cl.textContent = "Setting up…"; post("claudeSetup", { which: cl.dataset.claude }); }
     if (e.target.closest("[data-claude-restart]")) post("claudeRestartDesktop");
+    const nx = e.target.closest("[data-nick-del]"); if (nx) setNicks(s.nicknames.filter(n => n !== nx.dataset.nickDel));
+    if (e.target.id === "nickAddBtn") addNick();
+    if (e.target.id === "nickDefaults") setNicks([...s.nicknames, ...s.defaultNicknames]);
     const sn = e.target.closest("[data-snooze]"); if (sn) post("snooze", { minutes: Number(sn.dataset.snooze) });
   });
-  renderSnooze(); renderClaude(); filterSettings();
+  renderSnooze(); renderClaude(); renderNicks(); filterSettings();
+}
+function setNicks(list) { ui.state.settings.nicknames = list; renderNicks(); post("settings", { values: { nicknames: list } }); }
+function addNick() {
+  const box = $("#nickAdd"), n = box.value.trim().replace(/"/g, ""); if (!n) return;
+  const have = ["muriflora", ...ui.state.settings.nicknames.map(x => x.toLowerCase())];
+  if (!have.includes(n.toLowerCase())) setNicks([...ui.state.settings.nicknames, n]);
+  box.value = ""; box.focus();
+}
+function renderNicks() {
+  const el = $("#nicks"), s = ui.state.settings; if (!el) return;
+  const missing = s.defaultNicknames.filter(d => !s.nicknames.some(n => n.toLowerCase() === d.toLowerCase()));
+  el.innerHTML = `<span class="nick fixed" title="Always understood">Muriflora</span>`
+    + s.nicknames.map(n => `<span class="nick">${esc(n)}<button class="icon" data-nick-del="${esc(n)}" title="Remove ${esc(n)}">×</button></span>`).join("")
+    + (missing.length ? ` <button class="btn ghost small" id="nickDefaults">Add back ${esc(missing.join(" and "))}</button>` : "");
 }
 const CLAUDE_TEXT = {
   ready: ['<span class="ok">✔︎ Connected</span>', ""],
