@@ -35,6 +35,7 @@ enum Themes {
     static let all: [(id: String, name: String)] = [
         ("beach", "Day at the Beach"), ("sunset", "Sunset Boardwalk"), ("seaglass", "Sea Glass"),
         ("wallflower", "Wallflower Garden"), ("mushroom", "Mushroom Grove"), ("fairy", "Fairy Glen"),
+        ("terminal", "Terminal"),
     ]
 }
 

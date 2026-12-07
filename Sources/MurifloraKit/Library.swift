@@ -169,3 +169,68 @@ public enum MeetingIndex {
         try? save(list)
     }
 }
+
+/// Muriflora's table in Codex's config.toml (used by ChatGPT's Mac app and the Codex command line), edited as
+/// text so everything else in the file stays exactly as it was.
+public enum CodexConfig {
+    public static let name = "muriflora"
+
+    public static func table(command: String) -> String {
+        let p = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "[mcp_servers.\(name)]\ncommand = \"\(p)\"\nargs = [\"mcp\"]"
+    }
+
+    /// The command Muriflora's table runs, nil when there's no table ("" when it has no command).
+    public static func command(in text: String) -> String? {
+        guard let s = section(in: text) else { return nil }
+        for line in s.lines {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard let eq = t.firstIndex(of: "="), t[..<eq].trimmingCharacters(in: .whitespaces) == "command" else { continue }
+            return unquote(t[t.index(after: eq)...].trimmingCharacters(in: .whitespaces)) ?? ""
+        }
+        return ""
+    }
+
+    /// The file with Muriflora's table added or replaced at the end.
+    public static func merge(_ text: String, command: String) -> String {
+        var lines = text.isEmpty ? [] : text.components(separatedBy: "\n")
+        if let s = section(in: text) {
+            lines.removeSubrange(s.range)
+            // its sub-tables ([mcp_servers.muriflora.env] …) go too
+            while let i = lines.firstIndex(where: { isHeader($0, under: true) }) {
+                var end = i + 1
+                while end < lines.count, !lines[end].trimmingCharacters(in: .whitespaces).hasPrefix("[") { end += 1 }
+                lines.removeSubrange(i..<end)
+            }
+        }
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        return (lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n\n") + table(command: command) + "\n"
+    }
+
+    private static func isHeader(_ line: String, under: Bool = false) -> Bool {
+        var t = line.trimmingCharacters(in: .whitespaces)
+        if let hash = t.firstIndex(of: "#") { t = t[..<hash].trimmingCharacters(in: .whitespaces) }
+        let names = [name, "\"\(name)\"", "'\(name)'"]
+        return names.contains { under ? t.hasPrefix("[mcp_servers.\($0).") : t == "[mcp_servers.\($0)]" }
+    }
+
+    private static func section(in text: String) -> (range: Range<Int>, lines: [String])? {
+        let lines = text.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(where: { isHeader($0) }) else { return nil }
+        var end = start + 1
+        while end < lines.count, !lines[end].trimmingCharacters(in: .whitespaces).hasPrefix("[") { end += 1 }
+        return (start..<end, Array(lines[start..<end]))
+    }
+
+    private static func unquote(_ v: String) -> String? {
+        guard let q = v.first, q == "\"" || q == "'" else { return nil }
+        var out = "", escaped = false
+        for ch in v.dropFirst() {
+            if q == "\"" && escaped { out.append(ch); escaped = false; continue }
+            if q == "\"" && ch == "\\" { escaped = true; continue }
+            if ch == q { return out }
+            out.append(ch)
+        }
+        return nil
+    }
+}

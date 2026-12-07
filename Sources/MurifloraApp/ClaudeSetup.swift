@@ -113,7 +113,7 @@ enum ClaudeSetup {
         return s
     }
 
-    static func refresh() { cached = nil; binaryLooked = false }
+    static func refresh() { cached = nil; binaryLooked = false; ChatGPTSetup.refresh() }
 
     /// Something can be set up, and isn't.
     static var needsSetup: Bool {
@@ -127,6 +127,10 @@ enum ClaudeSetup {
         guard let d = try? Data(contentsOf: url) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
+
+    static func runTool(_ exe: String, _ args: [String]) -> (out: String, err: String) { run(exe, args) }
+    /// A login shell's answer, so commands installed on the user's PATH are found.
+    static func shell(_ command: String) -> String { run("/bin/zsh", ["-lc", command]).out }
 
     private static func run(_ exe: String, _ args: [String]) -> (out: String, err: String) {
         let p = Process()

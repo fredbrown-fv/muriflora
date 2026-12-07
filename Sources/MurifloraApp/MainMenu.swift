@@ -34,7 +34,7 @@ extension AppDelegate {
         file.add("Start Recording", key: "r",
                  enabled: { [unowned self] in core.phase == .idle || core.phase == .failed },
                  dynamicTitle: { [unowned self] in core.inMeeting ? "Record This Zoom Meeting" : "Start Recording" }) { [unowned self] in core.start() }
-        file.add("Pause Transcribing", key: "p", mods: [.command, .shift], enabled: { [unowned self] in core.isRecording && core.phase == .recording },
+        file.add("Pause Transcribing", key: "p", mods: [.command, .option], enabled: { [unowned self] in core.isRecording && core.phase == .recording },
                  dynamicTitle: { [unowned self] in core.paused ? "Resume Transcribing" : "Pause Transcribing" }) { [unowned self] in
             core.paused ? core.resume() : core.pause()
         }
@@ -90,6 +90,10 @@ extension AppDelegate {
 
         // Go
         let go = main.sub("Go")
+        go.add("Command Palette…", key: "p") { [unowned self] in showWindow(); web.send("palette", [:]) }
+        // VS Code's ⇧⌘P works too (shown while ⇧ is held)
+        go.add("Command Palette…", key: "p", mods: [.command, .shift]) { [unowned self] in showWindow(); web.send("palette", [:]) }.isAlternate = true
+        go.sep()
         go.add("All Meetings", key: "0") { [unowned self] in showPage("home") }
         go.add("Newer Meeting", key: "[") { [unowned self] in showWindow(); web.send("nav", ["to": "newer"]) }
         go.add("Older Meeting", key: "]") { [unowned self] in showWindow(); web.send("nav", ["to": "older"]) }
@@ -115,10 +119,11 @@ extension AppDelegate {
         help.add("Muriflora on GitHub", hidden: { Updates.shared.repoURL == nil }) {
             if let u = Updates.shared.repoURL { NSWorkspace.shared.open(u) }
         }
+        help.add("Keyboard Shortcuts", key: "/") { [unowned self] in showWindow(); web.send("palette", ["mode": "keys"]) }
         help.add("Report a Problem or Idea…") { [unowned self] in showPage("feedback") }
         help.sep()
         help.add("Check Permissions…") { [unowned self] in showPage("settings") }
-        help.add("Connect Claude to Your Meetings…") { [unowned self] in
+        help.add("Connect an AI Assistant to Your Meetings…") { [unowned self] in
             ClaudeSetup.refresh(); showPage("settings"); web.send("scrollTo", ["id": "claudeCard"])
         }
         NSApp.helpMenu = help

@@ -263,6 +263,51 @@
 } }
 
 * { box-sizing: border-box; }
+
+[data-theme="terminal"] {               /* Terminal: paper light */
+  --bg: #f6f3ea;
+  --side: #efebdf;
+  --panel: #fbf9f3;
+  --ink: #1d2420;
+  --muted: #5f6b63;
+  --line: #d9d3c2;
+  --primary: #0f7b4b;
+  --primary-ink: #fbf9f3;
+  --accent: #a8590c;
+  --sky: #e4e0d2;
+  --sky-strong: #b9b3a0;
+  --sand: #e4e0d2;
+  --hero: #fbf9f3;
+  --hero-ink: #1d2420;
+  --danger: #c22f2f;
+  --ok: #0f7b4b;
+  --warn: #a8590c;
+  --speakers: #0f7b4b, #a8590c, #2a5fb0, #8a3fa0, #0d7f86, #b3364d, #6d7a12, #555f99;
+  --shadow: none;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { [data-theme="terminal"] {   /* Terminal: phosphor on black */
+  --bg: #0b0d0c;
+  --side: #0f1211;
+  --panel: #121614;
+  --ink: #d6e2d8;
+  --muted: #7f8f84;
+  --line: #233029;
+  --primary: #5ee08f;
+  --primary-ink: #07130c;
+  --accent: #ffbe5c;
+  --sky: #1a221e;
+  --sky-strong: #2c3a33;
+  --sand: #1a221e;
+  --hero: #121614;
+  --hero-ink: #d6e2d8;
+  --danger: #ff6b6b;
+  --ok: #5ee08f;
+  --warn: #ffbe5c;
+  --speakers: #5ee08f, #ffbe5c, #79b8ff, #d6a2ff, #5fd7d7, #ff8fa3, #c3e66e, #a9b1ff;
+  --shadow: none;
+} }
+
 html, body { margin: 0; height: 100%; }
 body {
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
@@ -480,3 +525,51 @@ ol { padding-left: 20px; } code { font-size: 12px; background: var(--sand); padd
 .nick { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-weight: 600; font-size: 13px; }
 .nick.fixed { padding-right: 12px; opacity: .75; }
 .nick .icon { padding: 0 4px; font-size: 15px; line-height: 1; }
+
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: baseline; margin-top: 8px; font-size: 13px; }
+.kv span { color: var(--muted); }
+.kv code { word-break: break-all; }
+
+/* Terminal: one fixed-width font, square edges, no decoration */
+[data-theme="terminal"] body, [data-theme="terminal"] button, [data-theme="terminal"] input, [data-theme="terminal"] textarea, [data-theme="terminal"] select,
+[data-theme="terminal"] h1, [data-theme="terminal"] h2, [data-theme="terminal"] h3, [data-theme="terminal"] .brand, [data-theme="terminal"] .rounded {
+  font-family: var(--mono); letter-spacing: 0; }
+[data-theme="terminal"] body { font-size: 13.5px; line-height: 1.6; }
+[data-theme="terminal"] .hero { border: 1px solid var(--line); border-radius: 6px; padding: 20px 24px 22px; }
+[data-theme="terminal"] .hero::after { display: none; }
+[data-theme="terminal"] .hero h1 { font-size: 22px; font-weight: 600; }
+[data-theme="terminal"] .hero h1::before { content: "$ "; color: var(--primary); }
+[data-theme="terminal"] .person { background: var(--sky); color: var(--ink); }
+[data-theme="terminal"] .card, [data-theme="terminal"] .now, [data-theme="terminal"] .banner, [data-theme="terminal"] .radio,
+[data-theme="terminal"] .theme, [data-theme="terminal"] .item, [data-theme="terminal"] .btn, [data-theme="terminal"] .btn.small,
+[data-theme="terminal"] .tab, [data-theme="terminal"] .tag, [data-theme="terminal"] .chips button, [data-theme="terminal"] .navlink,
+[data-theme="terminal"] .seg, [data-theme="terminal"] input, [data-theme="terminal"] textarea, [data-theme="terminal"] .nick { border-radius: 4px; }
+[data-theme="terminal"] .tab.on { box-shadow: inset 0 -2px 0 var(--primary); }
+[data-theme="terminal"] .btn { font-weight: 600; }
+[data-theme="terminal"] .line .who { font-weight: 700; }
+[data-theme="terminal"] .line .who::after { content: ":"; color: var(--muted); }
+[data-theme="terminal"] .line.partial .caret { border-radius: 0; width: 8px; height: 14px; background: var(--primary); }
+[data-theme="terminal"] .theme .sw[data-theme="terminal"] { background: #0b0d0c; }
+[data-theme="terminal"] .theme .sw[data-theme="terminal"]::before, .theme .sw[data-theme="terminal"]::before {
+  content: "$ muriflora ▍"; position: absolute; inset: auto 10px 10px; font: 600 13px "SF Mono", ui-monospace, monospace; color: #5ee08f; background: none; }
+.theme .sw[data-theme="terminal"] { background: #0b0d0c; }
+
+/* command palette */
+#palette { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--bg) 40%, transparent); backdrop-filter: blur(2px); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+#palette[hidden] { display: none; }
+.pal-box { width: min(640px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.28); overflow: hidden; }
+#palQ { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 14px 16px; font-size: 16px; outline: none; }
+#palList { max-height: 52vh; overflow-y: auto; padding: 6px; }
+.pal-row { display: grid; grid-template-columns: 104px 1fr auto; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.pal-row.on { background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.pal-g { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-t { min-width: 0; }
+.pal-t small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-keys { display: inline-flex; gap: 3px; }
+kbd { font: 600 11px "SF Mono", ui-monospace, monospace; min-width: 18px; text-align: center; padding: 2px 5px; border-radius: 5px; border: 1px solid var(--line); border-bottom-width: 2px; background: var(--bg); color: var(--ink); }
+.pal-foot { display: flex; gap: 16px; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.pal-foot kbd { margin-right: 2px; }
+.pal-empty { padding: 16px; color: var(--muted); text-align: center; }
+#list .item:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+[data-theme="terminal"] .pal-box, [data-theme="terminal"] .pal-row, [data-theme="terminal"] kbd { border-radius: 4px; }
+.pal-row.off { opacity: .45; cursor: default; }

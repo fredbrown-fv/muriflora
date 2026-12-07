@@ -500,6 +500,19 @@ func selfTest() {
         expect(speech.allSatisfy { ($0.end ?? $0.t) - $0.t < Paragraphs.hard + 3 }, "no paragraph runs far past the limit")
         try? FileManager.default.removeItem(at: dir)
     }
+    do { // Codex / ChatGPT config: add, replace, keep everything else
+        let cmd = "/Users/a b/Applications/Muriflora.app/Contents/MacOS/muriflora-cli"
+        let other = "model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"x\"\n"
+        let added = CodexConfig.merge(other, command: cmd)
+        expect(added.hasPrefix(other) && CodexConfig.command(in: added) == cmd, "codex config: added, rest kept")
+        let old = "[mcp_servers.muriflora]\ncommand = \"/old/cli\" # old copy\nargs = [\"mcp\"]\n\n[mcp_servers.muriflora.env]\nA = \"1\"\n\n[profiles.x]\nmodel = \"o3\"\n"
+        expect(CodexConfig.command(in: old) == "/old/cli", "codex config: reads an old command")
+        let fixed = CodexConfig.merge(old, command: cmd)
+        expect(CodexConfig.command(in: fixed) == cmd && !fixed.contains("/old/cli") && !fixed.contains("muriflora.env")
+               && fixed.contains("[profiles.x]") && fixed.components(separatedBy: "[mcp_servers.muriflora]").count == 2,
+               "codex config: replaced once, other tables kept")
+        expect(CodexConfig.command(in: "") == nil && CodexConfig.merge("", command: cmd).hasPrefix("[mcp_servers.muriflora]"), "codex config: new file")
+    }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)
 }

@@ -8,7 +8,25 @@ import MurifloraKit
 enum MCPServer {
     static let version = "0.4"
 
+    /// True when stdin or stdout is a TCP/IP connection (someone wrapped the server with socat, inetd or similar
+    /// to reach it from the network). Pipes and local Unix sockets, which is how assistants start it, are fine.
+    static func onNetwork() -> Bool {
+        for fd in [STDIN_FILENO, STDOUT_FILENO] {
+            var st = stat()
+            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK else { continue }
+            var addr = sockaddr_storage(), len = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let ok = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+            if ok == 0, addr.ss_family == sa_family_t(AF_INET) || addr.ss_family == sa_family_t(AF_INET6) { return true }
+        }
+        return false
+    }
+
     static func run() {
+        // Meetings stay on this Mac: the server only talks to the app that started it, never over a network.
+        if onNetwork() {
+            fputs("muriflora-cli mcp only runs for a local app over stdio, not over a network connection.\n", stderr)
+            exit(2)
+        }
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty, let data = line.data(using: .utf8),
                   let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {

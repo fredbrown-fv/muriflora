@@ -33,6 +33,7 @@ window.Muriflora = {
     else if (type === "view") { if (ui.page === "meeting") { ui.view = data.view; ui.editing = null; renderMeeting(true); } }
     else if (type === "nav") { navMeeting(data.to); }
     else if (type === "scrollTo") { const sec = document.getElementById(data.id)?.closest("section[data-cat]"); if (sec) { ui.setCat = sec.dataset.cat; const q = $("#setq"); if (q) q.value = ""; filterSettings(); } setTimeout(() => document.getElementById(data.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
+    else if (type === "palette") { openPalette(data.mode || "all"); }
     else if (type === "focusSearch") { const q = $("#q"); q.focus(); q.select(); }
     else if (type === "focusFilter") { const f = $("#filter"); if (f) { f.focus(); f.select(); } else { const q = $("#q"); q.focus(); q.select(); } }
     else if (type === "meeting") { const first = !ui.meeting || ui.meeting.id !== data.id; ui.meeting = data; ui.openId = data.id; if (first) ui.filter = ""; renderPage(first); renderList(); }
@@ -96,8 +97,8 @@ function renderNow() {
     const noted = { posted: "note posted in chat", already: "already noted in chat" + (nt.detail ? " by " + nt.detail : ""), self: "you're telling people", posting: "posting note…" }[nt.state];
     sub = [s.people ? s.people + " in the call" : "", noted ? "💬 " + noted : ""].filter(Boolean).join(" · ");
     const pauseBtn = s.phase !== "recording" ? "" : s.paused
-      ? `<button class="btn primary small grow" id="resumeBtn" title="Resume transcribing (⇧⌘P)">▶ Resume</button>`
-      : `<button class="btn ghost small grow" id="pauseBtn" title="Pause transcribing (⇧⌘P)">⏸ Pause</button>`;
+      ? `<button class="btn primary small grow" id="resumeBtn" title="Resume transcribing (⌥⌘P)">▶ Resume</button>`
+      : `<button class="btn ghost small grow" id="pauseBtn" title="Pause transcribing (⌥⌘P)">⏸ Pause</button>`;
     btn = `<div class="row" style="gap:6px">${pauseBtn}<button class="btn danger small grow" id="stopBtn">■ Stop</button></div>
       <button class="btn ghost small wide" style="margin-top:6px" data-open="${esc(s.session || "")}" ${s.session ? "" : "disabled"}>Live transcript</button>`;
   } else if (s.phase === "finishing") {
@@ -490,10 +491,28 @@ function settingsHTML() {
       <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpAdd)}</code>
       <p class="hint" style="margin-top:8px">Claude Desktop: Settings → Developer → Edit Config, under <code>mcpServers</code>: <button class="btn small" data-copy="${esc(ui.state.app.mcpDesktop)}">Copy</button></p>
       <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
-      <p class="hint" style="margin-top:8px">Other MCP apps: run this command over stdio. <button class="btn small" data-copy="${esc(ui.state.app.mcpCommand)}">Copy</button></p>
-      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpCommand)}</code>
     </details>
     <p class="hint" style="margin-top:10px">Then ask Claude things like “what did we decide in yesterday's planning meeting?” or “find where Ana talked about the budget”.</p>
+  </div>
+  <div class="card" id="chatgptCard"><h2>Connect to ChatGPT</h2>
+    <p class="hint">ChatGPT's Mac app runs Muriflora through Codex, which shares its settings with the Codex command line, so this connects both. Use it in a <b>Codex</b> conversation: ChatGPT's ordinary chats don't show local tools reliably yet. ChatGPT on the web or a phone can't reach it, because your meetings stay on this Mac.</p>
+    <div id="chatgptRows"></div>
+    <details><summary>Set it up by hand instead</summary>
+      <p class="hint" style="margin-top:8px">In ChatGPT: Settings (⌘,) → MCP servers → Add server. Name <code>muriflora</code>, type <b>STDIO</b>, command and argument: <button class="btn small" data-copy="${esc(ui.state.app.mcpCommand)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpCommand)}</code>
+      <p class="hint" style="margin-top:8px">Or in Terminal, with the Codex command line: <button class="btn small" data-copy="${esc(ui.state.claude.codexAdd)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.claude.codexAdd)}</code>
+      <p class="hint" style="margin-top:8px">Or add this to <code>${esc(ui.state.claude.codexConfig)}</code>: <button class="btn small" data-copy="${esc(ui.state.claude.chatgptToml)}">Copy</button></p>
+      <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.claude.chatgptToml)}</code>
+      <p class="hint" style="margin-top:8px">Then save and restart ChatGPT, and start a new Codex conversation. If Settings has no “MCP servers”, update ChatGPT and switch it to Codex.</p>
+    </details>
+  </div>
+  <div class="card" id="otherMcpCard"><h2>Other assistants (MCP)</h2>
+    <p class="hint">Any app that can start a local MCP server can read your meetings. Look in its settings for MCP servers, tools or connectors, and add a local (stdio) server:</p>
+    <div class="kv"><span>Name</span><code>muriflora</code><span>Type</span><code>stdio (local command)</code><span>Command</span><code>${esc(ui.state.app.cliPath || "")}</code><span>Arguments</span><code>mcp</code></div>
+    <p class="hint" style="margin-top:8px">Many apps take it as JSON, under <code>mcpServers</code>: <button class="btn small" data-copy="${esc(ui.state.app.mcpDesktop)}">Copy</button></p>
+    <code style="display:block;white-space:pre-wrap;padding:8px 10px">${esc(ui.state.app.mcpDesktop)}</code>
+    <p class="hint" style="margin-top:8px">There's no web address to connect to, on purpose: Muriflora only answers the app that started it on this Mac, never a connection from the network, so assistants that only run in the cloud can't use it. Restart the app after adding it; if its tools don't show, check the app's MCP log for the command above.</p>
   </div>`)}
   <p class="hint nohits" hidden>No settings match.</p>
   </div></div></div>`;
@@ -578,6 +597,7 @@ function syncSettings() {
     const cp = e.target.closest("[data-copy]"); if (cp) { post("copy", { text: cp.dataset.copy }); cp.textContent = "Copied ✓"; }
     const cl = e.target.closest("[data-claude]"); if (cl) { cl.disabled = true; cl.textContent = "Setting up…"; post("claudeSetup", { which: cl.dataset.claude }); }
     if (e.target.closest("[data-claude-restart]")) post("claudeRestartDesktop");
+    if (e.target.closest("[data-chatgpt-restart]")) post("chatgptRestart");
     const nx = e.target.closest("[data-nick-del]"); if (nx) setNicks(s.nicknames.filter(n => n !== nx.dataset.nickDel));
     if (e.target.id === "nickAddBtn") addNick();
     if (e.target.id === "nickDefaults") setNicks([...s.nicknames, ...s.defaultNicknames]);
@@ -611,6 +631,10 @@ function renderClaude() {
     return `<div class="field"><label><b>${name}</b> · ${t}</label>${b ? `<button class="btn primary small" data-claude="${k}">${b}</button>` : ""}</div>`; };
   box.innerHTML = row("code", "Claude Code") + row("desktop", "Claude Desktop")
     + (c.message ? `<p class="hint">${esc(c.message)}${c.desktop === "ready" && c.desktopRunning && /restart/i.test(c.message) && !/Restarting/.test(c.message) ? ` <button class="btn small" data-claude-restart>Restart Claude Desktop now</button>` : ""}</p>` : "");
+  const g = $("#chatgptRows"); if (!g) return;
+  const [t, b] = CLAUDE_TEXT[c.chatgpt] || ["", ""];
+  g.innerHTML = `<div class="field"><label><b>ChatGPT and Codex</b> · ${c.chatgpt === "notInstalled" ? "ChatGPT isn't installed" : t}</label>${b ? `<button class="btn primary small" data-claude="chatgpt">${b}</button>` : ""}</div>`
+    + (c.chatgptMessage ? `<p class="hint">${esc(c.chatgptMessage)}${c.chatgpt === "ready" && c.chatgptRunning && /restart/i.test(c.chatgptMessage) && !/Restarting/.test(c.chatgptMessage) ? ` <button class="btn small" data-chatgpt-restart>Restart ChatGPT now</button>` : ""}</p>` : "");
 }
 function renderSnooze() {
   const box = $("#snoozeBox"); if (!box) return;
@@ -695,3 +719,149 @@ document.addEventListener("click", e => {
 });
 
 post("ready");
+
+// ---------- command palette (⌘P) ----------
+// One box for everything: type to find a command or a meeting, ↑↓ to choose, ↩ to run, esc to close. Each command
+// shows its own shortcut on the right, so next time you can skip the palette. ⌘/ opens it listing every shortcut.
+const isLive = () => ui.state && (ui.state.phase === "recording" || ui.state.phase === "starting");
+const inMeeting = () => ui.page === "meeting" && ui.meeting;
+const setView = v => { if (!inMeeting()) return; ui.view = v; ui.editing = null; renderMeeting(true); };
+function commands(all = false) {
+  const s = ui.state || {}, st = s.settings || {};
+  const cmds = [
+    ["Recording", "Start recording", "⌘R", () => !isLive() && s.phase !== "finishing", () => post("start")],
+    ["Recording", "Pause transcribing", "⌥⌘P", () => s.phase === "recording" && !s.paused, () => post("pause")],
+    ["Recording", "Resume transcribing", "⌥⌘P", () => s.phase === "recording" && s.paused, () => post("resume")],
+    ["Recording", "Stop and write transcript", "⌘.", isLive, () => post("stop")],
+    ["Recording", "Open the live transcript", "⌘L", () => isLive() && s.session, () => go("meeting", s.session)],
+    ["Recording", "Post the note in Zoom's chat", "", isLive, () => post("noticePost")],
+    ["Meetings", "All meetings", "⌘0", null, () => go("home")],
+    ["Meetings", "Search meetings", "⇧⌘F", null, () => { go("home"); const q = $("#q"); q.focus(); q.select(); }],
+    ["Meetings", "Newer meeting", "⌘[", null, () => navMeeting("newer")],
+    ["Meetings", "Older meeting", "⌘]", null, () => navMeeting("older")],
+    ["Meetings", "Show today's meetings", "", null, () => pickRange("today")],
+    ["Meetings", "Show this week's meetings", "", null, () => pickRange("week")],
+    ["Meetings", "Show every meeting", "", null, () => pickRange("all")],
+    ["This meeting", "Find in this meeting", "⌘F", inMeeting, () => { const f = $("#filter"); if (f) { f.focus(); f.select(); } }],
+    ["This meeting", "Transcript", "⌘1", inMeeting, () => setView("transcript")],
+    ["This meeting", "Transcript + chat", "⌘2", inMeeting, () => setView("withChat")],
+    ["This meeting", "Chat", "⌘3", inMeeting, () => setView("chat")],
+    ["This meeting", "Notes (summary)", "⌘4", inMeeting, () => setView("notes")],
+    ["This meeting", "Copy the transcript", "", inMeeting, copyTranscript],
+    ["This meeting", "Undo the last fix", "⌘Z", () => inMeeting() && ui.meeting.canUndo, () => post("undo")],
+    ["This meeting", "Rewrite notes with Claude", "", () => inMeeting() && !ui.meeting.live, () => post("rewriteNotes")],
+    ["This meeting", "Show in Finder", "", inMeeting, () => post("folder")],
+    ["This meeting", "Open in Google Drive", "", () => inMeeting() && ui.meeting.drive, () => post("driveOpen", { url: ui.meeting.drive })],
+    ["Muriflora", "Command palette", "⌘P", () => all, () => setTimeout(() => openPalette(), 0), "commands"],
+    ["Muriflora", "Settings", "⌘,", null, () => go("settings"), "preferences options"],
+    ["Muriflora", "Connect an AI assistant", "", null, () => { ui.setCat = "assistants"; go("settings"); }, "claude chatgpt codex mcp nickname"],
+    ["Muriflora", "Keyboard shortcuts", "⌘/", null, () => setTimeout(() => openPalette("keys"), 0)],
+    ["Muriflora", "Report a problem or idea", "", null, () => go("feedback")],
+    ["Muriflora", "About Muriflora", "", null, () => go("about")],
+    ...(st.themes || []).map(t => ["Color scheme", t.name, "", () => st.theme !== t.id, () => { document.documentElement.dataset.theme = t.id; post("settings", { values: { theme: t.id } }); }, "theme colors"]),
+    ...[["system", "Match system"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => ["Appearance", n, "", () => st.appearance !== k, () => post("settings", { values: { appearance: k } }), "theme mode dark light"]),
+  ];
+  return cmds.map(c => ({ c, on: !c[3] || !!c[3]() })).filter(x => x.on || all)
+    .map(({ c: [group, title, keys, , run, words], on }) => ({ group, title, keys, run, off: !on, hay: `${title} ${group} ${words || ""}` }))
+    // one row per shortcut in the cheat sheet (Pause and Resume share ⌥⌘P)
+    .filter((x, i, a) => !all || !x.off || !a.some((y, j) => j !== i && y.keys === x.keys && !y.off));
+}
+function pickRange(r) { go("home"); const b = document.querySelector(`#ranges [data-range="${r}"]`); if (b) b.click(); }
+function copyTranscript() {
+  const m = ui.meeting; if (!m) return;
+  const text = m.entries.filter(e => e.kind === "speech").map(e => `[${fmtTime(e.t)}] ${e.who || "Unknown speaker"}: ${e.text}`).join("\n\n");
+  post("copy", { text: `${m.title}\n\n${text}` });
+}
+
+// "sp tr" matches "Stop and write transcript": every typed word must appear, in order of letters; earlier = better
+function fuzzy(q, text) {
+  if (!q) return 1;
+  const t = text.toLowerCase(); let score = 0;
+  for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const at = t.indexOf(w);
+    if (at >= 0) { score += 100 - Math.min(at, 60) + (at === 0 || t[at - 1] === " " ? 30 : 0); continue; }
+    // letters in order, each close to the last ("stp" in "stop", "tcr" in "transcript"), starting at a word
+    let best = 0;
+    for (let start = t.indexOf(w[0]); start >= 0; start = t.indexOf(w[0], start + 1)) {
+      if (start > 0 && t[start - 1] !== " ") continue;
+      let i = start + 1, gaps = 0, ok = true;
+      for (const ch of w.slice(1)) { const j = t.indexOf(ch, i); if (j < 0 || j - i > 3) { ok = false; break; } gaps += j - i; i = j + 1; }
+      if (ok) best = Math.max(best, 40 - gaps * 4);
+    }
+    if (best <= 0) return 0;
+    score += best;
+  }
+  return score;
+}
+
+const pal = { open: false, mode: "all", sel: 0, items: [] };
+function openPalette(mode = "all") {
+  hidePop?.();
+  let el = $("#palette");
+  if (!el) {
+    el = document.createElement("div"); el.id = "palette";
+    el.innerHTML = `<div class="pal-box" role="dialog" aria-label="Command palette"><input id="palQ" autocomplete="off" spellcheck="false"><div id="palList" role="listbox"></div><div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↩</kbd> run</span><span><kbd>esc</kbd> close</span><span><kbd>⌘/</kbd> all shortcuts</span></div></div>`;
+    document.body.appendChild(el);
+    el.addEventListener("mousedown", e => { if (e.target === el) closePalette(); });
+    $("#palQ").addEventListener("input", () => { pal.sel = 0; renderPalette(); });
+    $("#palQ").addEventListener("keydown", paletteKey);
+    $("#palList").addEventListener("click", e => { const r = e.target.closest("[data-i]"); if (r) runPalette(Number(r.dataset.i)); });
+  }
+  pal.open = true; pal.mode = mode; pal.sel = 0;
+  el.hidden = false;
+  const q = $("#palQ"); q.value = ""; q.placeholder = mode === "keys" ? "Keyboard shortcuts: type to filter" : "Type a command or a meeting…";
+  renderPalette(); q.focus();
+}
+function closePalette() { pal.open = false; const el = $("#palette"); if (el) el.hidden = true; }
+function renderPalette() {
+  const q = $("#palQ").value.trim();
+  let items = commands(pal.mode === "keys").map(c => ({ ...c, kind: "cmd" }));
+  if (pal.mode === "keys") items = items.filter(c => c.keys).filter((x, i, a) => a.findIndex(y => y.keys === x.keys) === i);
+  else {
+    // meetings, newest first; with nothing typed only the latest few
+    const ms = (ui.state?.meetings || []).map(m => ({ kind: "meeting", group: "Meeting", title: m.title,
+      sub: `${day(new Date(m.start))} · ${timeOf(new Date(m.start))} · ${(m.people || []).slice(0, 3).join(", ")}`,
+      hay: `${m.title} ${(m.people || []).join(" ")} ${day(new Date(m.start))}`, keys: "", run: () => go("meeting", m.id) }));
+    items = q ? items.concat(ms) : items.concat(ms.slice(0, 5));
+  }
+  pal.items = items.map(it => ({ it, s: (f => f && f + (it.kind === "cmd" ? 5 : 0))(fuzzy(q, it.hay || `${it.title} ${it.group}`)) }))
+    .filter(x => x.s > 0).sort((a, b) => q ? b.s - a.s : 0);
+  const top = pal.items[0]?.s || 0;
+  pal.items = pal.items.filter(x => !q || x.s >= top * 0.4).map(x => x.it).slice(0, 60);
+  pal.sel = Math.min(pal.sel, Math.max(0, pal.items.length - 1));
+  const keys = k => k ? `<span class="pal-keys">${[...k.matchAll(/[⌘⌥⇧⌃]|[^⌘⌥⇧⌃]+/g)].map(x => `<kbd>${esc(x[0])}</kbd>`).join("")}</span>` : "";
+  $("#palList").innerHTML = pal.items.map((it, i) => `<div class="pal-row ${i === pal.sel ? "on" : ""} ${it.off ? "off" : ""}" data-i="${i}" role="option" ${it.off ? 'title="Not available right now"' : ""}>
+      <span class="pal-g">${esc(it.group)}</span><span class="pal-t">${esc(it.title)}${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span>${keys(it.keys)}</div>`).join("")
+    || `<div class="pal-empty">Nothing matches.</div>`;
+  $("#palList .pal-row.on")?.scrollIntoView({ block: "nearest" });
+}
+function paletteKey(e) {
+  if (e.key === "Escape") { e.preventDefault(); closePalette(); return; }
+  if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); pal.sel = Math.min(pal.items.length - 1, pal.sel + 1); renderPalette(); }
+  if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) { e.preventDefault(); pal.sel = Math.max(0, pal.sel - 1); renderPalette(); }
+  if (e.key === "Enter") { e.preventDefault(); runPalette(pal.sel); }
+}
+function runPalette(i) { const it = pal.items[i]; if (!it || it.off) return; closePalette(); it.run(); }
+
+// keys that work anywhere in the window (the menus own the ⌘ shortcuts; these are the ones menus can't do)
+document.addEventListener("keydown", e => {
+  if (pal.open) return;
+  const typing = e.target.closest("textarea, input, [contenteditable]");
+  if (e.metaKey && !e.altKey && (e.key === "p" || e.key === "P" || e.key === "k")) { e.preventDefault(); openPalette(); return; }
+  if (e.metaKey && e.key === "/") { e.preventDefault(); openPalette("keys"); return; }
+  // in the sidebar search: ↓ goes to the list, ↩ opens the first match
+  if (e.target.id === "q" && (e.key === "ArrowDown" || e.key === "Enter")) {
+    e.preventDefault(); const first = document.querySelector("#list .item"); if (!first) return;
+    if (e.key === "Enter") go("meeting", first.dataset.open); else first.focus();
+    return;
+  }
+  // in the meeting list: ↑↓ move, ↩ opens
+  const item = e.target.closest?.("#list .item");
+  if (item && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault(); const all = [...document.querySelectorAll("#list .item")], i = all.indexOf(item);
+    const next = all[i + (e.key === "ArrowDown" ? 1 : -1)]; if (next) next.focus(); else if (e.key === "ArrowUp") $("#q").focus();
+    return;
+  }
+  if (item && e.key === "Enter") { e.preventDefault(); go("meeting", item.dataset.open); return; }
+  if (e.key === "Escape" && !typing && ui.page === "meeting" && ui.filter) { ui.filter = ""; renderMeeting(); }
+});

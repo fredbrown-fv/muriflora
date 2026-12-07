@@ -109,7 +109,7 @@ Muriflora is a regular Mac app: it shows in the Dock and ⌘Tab, can be kept in 
 
 **Recording stops by itself** when the Zoom meeting window closes, and the transcript and notes are written.
 
-**Pause** (sidebar, menu-bar icon, or File → Pause Transcribing, ⇧⌘P) stops listening until you resume: nothing said meanwhile is recorded or transcribed, and chat posted meanwhile isn't kept. The transcript marks where it paused and resumed. **Stop** while the Zoom meeting is still going asks first: *Keep Transcribing*, *Pause Instead* or *Stop Anyway*.
+**Pause** (sidebar, menu-bar icon, or File → Pause Transcribing, ⌥⌘P) stops listening until you resume: nothing said meanwhile is recorded or transcribed, and chat posted meanwhile isn't kept. The transcript marks where it paused and resumed. **Stop** while the Zoom meeting is still going asks first: *Keep Transcribing*, *Pause Instead* or *Stop Anyway*.
 
 **Telling people.** When recording starts, Muriflora can post a note in the Zoom chat: *"Transcription by Muriflora"*, with "Muriflora" linked to [a short page](https://fredbrown-fv.github.io/muriflora/) for the people in your meeting (its source is in `site/`, published from the `gh-pages` branch). Settings → Telling people:
 - *Post a note unless it's already there* (the default): it looks back through the last 100 chat messages (you can change how many) for a message that mentions Muriflora, from you or anyone else, so a meeting with several people using Muriflora gets one note.
@@ -119,7 +119,7 @@ Muriflora is a regular Mac app: it shows in the Dock and ⌘Tab, can be kept in 
 
 The note is posted by typing into Zoom's chat through Accessibility, so it goes to whoever Zoom's chat is set to send to (normally Everyone). Older messages are read by scrolling the chat panel up briefly. You can edit the note's text; the word Muriflora in it carries the link (if Zoom's link box can't be used, the address is written after the text). `muriflora-cli notice` posts it by hand, and `muriflora-cli notice --check` reports whether the chat already has one.
 
-**The window** is an HTML page in a WebView (`App/web`). Drag it by its top edge. Color schemes: Day at the Beach (default), Sunset Boardwalk, Sea Glass, Wallflower Garden, Mushroom Grove and Fairy Glen, each with light and dark colors. Light or dark follows macOS unless you choose one in Settings or View → Appearance. The sidebar has the current recording, search (titles, names, words) with Today/Week/Month/All, and every meeting grouped by day.
+**The window** is an HTML page in a WebView (`App/web`). Drag it by its top edge. Color schemes: Day at the Beach (default), Sunset Boardwalk, Sea Glass, Wallflower Garden, Mushroom Grove, Fairy Glen and Terminal (one fixed-width font, square edges, phosphor green on near-black, or ink on paper in light mode), each with light and dark colors. Light or dark follows macOS unless you choose one in Settings or View → Appearance. The sidebar has the current recording, search (titles, names, words) with Today/Week/Month/All, and every meeting grouped by day.
 
 Each meeting has *Transcript* (default), *Transcript + chat*, *Chat* and *Notes* tabs. Joins and leaves show as grey lines. To fix things:
 - double-click a line (or ✏️) to edit it; ⌘↩ saves, Esc cancels;
@@ -136,7 +136,24 @@ Fixes are saved apart from the recording, in `edits.json`, so editing during a l
 
 **Permissions** survive rebuilds because `make-app.sh` signs with the local certificate "Muriflora Local Signing". To reset just this app's permissions: `tccutil reset All local.muriflora.app`. The certificate is made once with `openssl` and imported into the login keychain; without it, `make-app.sh` signs ad hoc.
 
-**Menus:** File (start/stop ⌘R/⌘., pause ⇧⌘P, find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme), Go (⌘[ and ⌘] for newer and older meetings), and Help.
+**Menus:** File (start/stop ⌘R/⌘., pause ⌥⌘P, find ⇧⌘F), Edit (copy and paste work in the page; ⌘Z undoes transcript fixes), View (⌘1–⌘4 switch Transcript / + Chat / Chat / Notes; appearance; color scheme), Go (⌘[ and ⌘] for newer and older meetings, ⌘L the meeting being recorded), and Help.
+
+**Keyboard.** ⌘P (or ⇧⌘P, or ⌘K) opens the command palette: type a few letters of a command or a meeting (title, person or day), ↑↓ to choose, ↩ to run, esc to close. Each command shows its shortcut on the right, so you can skip the palette next time. ⌘/ (Help → Keyboard Shortcuts) lists every shortcut; ones that don't apply right now are dimmed. In the sidebar search, ↓ moves into the list and ↩ opens the first match; in the list, ↑↓ move and ↩ opens.
+
+| Do | Keys |
+|---|---|
+| Start recording | ⌘R |
+| Pause / resume | ⌥⌘P |
+| Stop and write the transcript | ⌘. |
+| Open the live transcript | ⌘L |
+| Search meetings | ⇧⌘F |
+| Find in this meeting | ⌘F |
+| Newer / older meeting | ⌘[ / ⌘] |
+| All meetings | ⌘0 |
+| Transcript, + chat, chat, notes | ⌘1 to ⌘4 |
+| Undo a transcript fix | ⌘Z |
+| Settings | ⌘, |
+| Command palette / all shortcuts | ⌘P / ⌘/ |
 
 **About** (Muriflora menu, menu-bar icon, or the sidebar footer) shows the version and build, explains the name, and checks for updates. Updates come from the GitHub releases of the repo the app was built from (`make-app.sh` reads it from the git remote); with no remote, the check says so. It checks once a day and shows "Update to…" in the menus when there is one.
 
@@ -156,7 +173,7 @@ The secret and the sign-in token are kept in your login keychain.
 
 `index.json` in `~/Documents/Muriflora` lists every meeting, including ones whose local copy has aged out but which are still on Drive.
 
-## Use with Claude or another AI assistant (MCP)
+## Use with Claude, ChatGPT or another AI assistant (MCP)
 
 `muriflora-cli mcp` is a read-only [MCP](https://modelcontextprotocol.io) server over stdio, for Claude or any other assistant that speaks MCP. It reads `~/Documents/Muriflora` and nothing else: it can't record, change files or reach the network. Tools:
 
@@ -179,7 +196,20 @@ claude mcp add --scope user muriflora -- ~/Applications/Muriflora.app/Contents/M
 
 Claude Desktop: Settings → Developer → Edit Config, then under `mcpServers` add
 `"muriflora": { "command": "/Users/<you>/Applications/Muriflora.app/Contents/MacOS/muriflora-cli", "args": ["mcp"] }`.
-Settings → Use with Claude in the app shows both, ready to copy.
+
+**ChatGPT.** ChatGPT's Mac app runs local MCP servers through Codex, and shares Codex's config file (`~/.codex/config.toml`) with the Codex command line, so Settings → AI assistants → Connect to ChatGPT sets up both: it runs `codex mcp add` if you have the Codex command, or else adds this to the file, keeping everything else (the old file is saved as `config.before-muriflora.toml`):
+
+```toml
+[mcp_servers.muriflora]
+command = "/Users/<you>/Applications/Muriflora.app/Contents/MacOS/muriflora-cli"
+args = ["mcp"]
+```
+
+By hand in ChatGPT: Settings (⌘,) → MCP servers → Add server, name `muriflora`, type STDIO, the command above with the argument `mcp`; save and restart ChatGPT. Use it in a **Codex** conversation: as of December 2026 ChatGPT's ordinary chats often don't show local MCP tools ([openai/codex#38162](https://github.com/openai/codex/issues/38162)). ChatGPT on the web or a phone can't use it (see below).
+
+**Other assistants.** Anything that can start a local (stdio) MCP server works: name `muriflora`, command `…/Muriflora.app/Contents/MacOS/muriflora-cli`, argument `mcp`; many apps take the same `mcpServers` JSON as Claude Desktop. Settings → AI assistants shows all of these ready to copy.
+
+**It only works on this Mac.** The server has no web address and opens no network port: an app on your Mac starts it and talks to it over a pipe, and it ends when that app closes. If something tries to serve it over a network connection (wrapping it with `socat` or `inetd`, say), it refuses to start. So assistants that run only in the cloud (ChatGPT on the web, Claude.ai in a browser) can't reach your meetings, and neither can anyone on another machine. The only listener Muriflora ever opens is for Google Drive sign-in, on 127.0.0.1 (this Mac only), for the moments while you sign in. Any app you add it to can read your meetings, so only add it to assistants you trust, and switch it off in Settings → AI assistants when you don't want them to.
 
 ## Command line
 

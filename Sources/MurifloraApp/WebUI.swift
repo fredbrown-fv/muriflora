@@ -16,6 +16,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var lastEventsSize: UInt64 = 0
     private var searchCache: [String: (Date, String)] = [:]
     private var claudeMessage: String?
+    private var chatgptMessage: String?
 
     init(core: Core) {
         self.core = core
@@ -143,13 +144,15 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
             "lastChecked": u.lastChecked.map { Self.iso.string(from: $0) as Any } ?? NSNull(),
-            "mcpCommand": "\"\(Self.cliPath)\" mcp",
+            "mcpCommand": "\"\(Self.cliPath)\" mcp", "cliPath": Self.cliPath,
             "mcpAdd": "claude mcp add --scope user muriflora -- \"\(Self.cliPath)\" mcp",
             "mcpDesktop": "\"muriflora\": { \"command\": \"\(Self.cliPath)\", \"args\": [\"mcp\"] }",
         ]
         let c = ClaudeSetup.state()
         full["claude"] = [
             "code": c.code.rawValue, "desktop": c.desktop.rawValue, "desktopRunning": ClaudeSetup.desktopRunning,
+            "chatgpt": ChatGPTSetup.status.rawValue, "chatgptRunning": ChatGPTSetup.running,
+            "chatgptToml": ChatGPTSetup.tomlSnippet, "codexAdd": ChatGPTSetup.codexAdd, "codexConfig": "~/.codex/config.toml", "chatgptMessage": chatgptMessage ?? NSNull(),
             "prompt": ClaudeSetup.needsSetup && !Prefs.shared.claudePromptDismissed,
             "message": claudeMessage ?? NSNull(),
         ]
@@ -316,6 +319,11 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             let which = str("which")
             claudeMessage = nil
             var errors: [String] = []
+            if which == "chatgpt" {
+                if let e = ChatGPTSetup.setUp() { chatgptMessage = e }
+                else { chatgptMessage = ChatGPTSetup.running ? "ChatGPT picks it up when it restarts." : "Connected. Use it in a Codex conversation in ChatGPT." }
+                pushState(); return
+            }
             let c = ClaudeSetup.state()
             if (which == "code" || which == "all"), c.code == .missing || c.code == .stale, let e = ClaudeSetup.setUpCode() { errors.append(e) }
             if (which == "desktop" || which == "all"), c.desktop == .missing || c.desktop == .stale, let e = ClaudeSetup.setUpDesktop() { errors.append(e) }
@@ -325,6 +333,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 claudeMessage = "Claude Desktop picks it up when it restarts."
             } else { claudeMessage = "Connected. Ask Claude about your meetings." }
             pushState()
+        case "chatgptRestart": ChatGPTSetup.restart(); chatgptMessage = "Restarting ChatGPT…"; pushState()
         case "claudeRestartDesktop": ClaudeSetup.restartDesktop(); claudeMessage = "Restarting Claude Desktop…"; pushState()
         case "claudeDismiss": Prefs.shared.claudePromptDismissed = true; pushState()
         case "copy":
