@@ -11,11 +11,14 @@
 # Nothing here touches your meetings, settings or preferences: the tests use a throwaway folder and their own
 # preferences, never post in Zoom's chat, and read a speech file (made with `say`) in place of your mic, so they're
 # quiet. Run them with nothing else recording. Needs the permissions the app has (mic, screen, accessibility) for
-# the terminal running this.
+# the terminal running this. Keeps the display awake while it runs (recording needs one); the Mac must be unlocked.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail() { print -P "%F{red}✗%f $1" >&2; exit 1 }
 step() { print -P "%F{green}==>%f %B$1%b" }
+
+# screen capture needs a display: wake it and keep it awake until the tests finish
+caffeinate -du -w $$ &
 
 step "Building"
 swift build 2>&1 | grep -E 'error:|Build complete' || fail "Build failed."
