@@ -618,6 +618,7 @@ function settingsHTML() {
       ${radio("mode", s.startMode, "off", "Do nothing", "Start recordings yourself.")}
     </div>
     <div class="field" style="margin-top:8px"><label>Open Zoom's chat panel when recording starts (needed to capture chat and post the note)</label>${sw("openChatPanel", s.openChatPanel)}</div>
+    <div class="field"><label>Leave my mic out while I'm muted in Zoom<br><span class="pron">What you say while muted stays out of the transcript. Other meeting apps (Teams, Google Meet) always keep your mic.</span></label>${sw("micOffWhenZoomMuted", s.micOffWhenZoomMuted ?? true)}</div>
     <div class="field"><label>Stop recording after this many minutes with no sound (0 = never)<br><span class="pron">For a recording left running after the meeting. Paused time counts as no sound.</span></label><input type="number" id="silenceStopMinutes" min="0" max="600" value="${s.silenceStopMinutes ?? 30}"></div>
   </div>
   <div class="card"><h2>Alert</h2><p class="hint">How the reminder sounds. Snooze or mute it any time from the menu-bar icon.</p>
@@ -845,7 +846,7 @@ function syncSettings() {
       const k = id.slice(2), v = t.type === "checkbox" ? t.checked : t.type === "range" || t.type === "number" ? Number(t.value) : t.value;
       send({ alert: { [k]: v } }); return;
     }
-    if (["openChatPanel", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess", "earlyReleases", "aiEnabled"].includes(id)) send({ [id]: t.checked });
+    if (["openChatPanel", "micOffWhenZoomMuted", "atLogin", "archiveDeletesDrive", "driveEnabled", "autoUpdate", "assistantAccess", "earlyReleases", "aiEnabled"].includes(id)) send({ [id]: t.checked });
     if (["audioDays", "transcriptDays", "soundDelay", "noticeLookback", "silenceStopMinutes"].includes(id)) send({ [id]: Number(t.value) });
     if (id === "noticeText") send({ noticeText: t.value });
     if (["driveFolder", "googleClientID"].includes(id)) send({ [id]: t.value });

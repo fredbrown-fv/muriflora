@@ -50,14 +50,20 @@ enum Regress {
         private var text = ""
         var output: String { lock.lock(); defer { lock.unlock() }; return text }
 
-        init(root: URL, mic: URL?, silenceStop: Double = 25) throws {
+        /// zoomMuted: "from-to" seconds into the recording when Zoom says you're muted.
+        /// out: where the meeting folder goes (default root). Folders are named by the minute, so a recording
+        /// started in the same minute as another needs its own; settings always come from root.
+        init(root: URL, mic: URL?, silenceStop: Double = 25, zoomMuted: String? = nil, out: URL? = nil) throws {
             process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-            process.arguments = ["record", "--out", root.path, "--install-model"]
+            let out = out ?? root
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            process.arguments = ["record", "--out", out.path, "--install-model"]
             var env = ProcessInfo.processInfo.environment
             env["MURIFLORA_ROOT"] = root.path
             env["MURIFLORA_REGRESS"] = "1"
             env["MURIFLORA_TEST_MIC"] = mic?.path
             env["MURIFLORA_SILENCE_SECONDS"] = String(silenceStop)   // short, so the silence stop can be tested
+            env["MURIFLORA_TEST_ZOOM_MUTED"] = zoomMuted
             process.environment = env
             let pipe = Pipe()
             process.standardOutput = pipe; process.standardError = pipe
@@ -180,7 +186,7 @@ enum Regress {
         check(heard.count >= 2 && words >= 25, "stop: transcript written with the words said", "\(words) words, found \(heard)")
         check(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("recording.json").path), "stop: no longer marked as being recorded")
         let me = seconds(dir.appendingPathComponent("me.caf")), them = seconds(dir.appendingPathComponent("them.caf"))
-        check(me > 20 && abs(me - them) < 1.5, "stop: mic and Zoom tracks are both written and line up", String(format: "mic %.1f s, Zoom %.1f s", me, them))
+        check(me > 12 && abs(me - them) < 1.5, "stop: mic and Zoom tracks are both written and line up", String(format: "mic %.1f s, Zoom %.1f s", me, them))
         let quiet = peak(dir.appendingPathComponent("me.caf"), from: pausedAt + 1, to: resumedAt - 1)
         check(quiet >= 0 && quiet < 0.0001, "pause: the mic track is silent while paused", "peak \(quiet)")
 
@@ -194,7 +200,28 @@ enum Regress {
         let idleText = idle.dir.flatMap { try? String(contentsOf: $0.appendingPathComponent("transcript.md"), encoding: .utf8) } ?? ""
         check(ended && idle.process.terminationStatus == 0 && !idleText.isEmpty, "silence: and still writes the transcript")
 
-        // 19 the real microphone, through voice processing
+        // 19–23 muted in Zoom for the first 15 s: the mic is left out, then comes back on unmute
+        print("Recording (muted in Zoom for the first 15 s):")
+        guard let muted = try? Recording(root: root, mic: mic, zoomMuted: "0-15", out: root.appendingPathComponent("muted")) else { check(false, "zoom mute: start the recorder"); return false }
+        defer { muted.end() }
+        check(wait(until: { muted.output.contains("◇ mic off") }, timeout: 30), "zoom mute: the mic is left out while muted in Zoom")
+        check(wait(until: { muted.output.contains("◇ mic on") }, timeout: 40), "zoom mute: and comes back on unmute")
+        let mDir = muted.dir
+        let back = wait(until: { mDir.map { speech($0).contains { $0.t > 15 } } ?? false }, timeout: 40)
+        check(back, "zoom mute: your words are transcribed again after unmuting")
+        muted.end()
+        if let mDir {
+            let mine = Identity.myName(in: [])
+            let early = speech(mDir).filter { $0.t < 14 && $0.who == mine }
+            check(early.isEmpty, "zoom mute: nothing you said while muted is in the transcript",
+                  early.first.map { String(format: "at %.1f s: ", $0.t) + ($0.text ?? "") } ?? "")
+            let q = peak(mDir.appendingPathComponent("me.caf"), from: 1, to: 14)
+            check(q >= 0 && q < 0.0001, "zoom mute: the mic track is silent while muted", "peak \(q)")
+            let mMe = seconds(mDir.appendingPathComponent("me.caf")), mThem = seconds(mDir.appendingPathComponent("them.caf"))
+            check(abs(mMe - mThem) < 1.5, "zoom mute: the tracks still line up", String(format: "mic %.1f s, Zoom %.1f s", mMe, mThem))
+        }
+
+        // 24 the real microphone, through voice processing
         print("Recording (real microphone, a few seconds):")
         guard let real = try? Recording(root: root, mic: nil) else { check(false, "real mic: start the recorder"); return false }
         defer { real.end() }

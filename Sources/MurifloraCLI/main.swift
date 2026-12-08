@@ -246,6 +246,7 @@ func record() async {
     } catch {
         print("(Live transcription unavailable: \(error.localizedDescription). The transcript will be written after the call.)")
     }
+    let zoomMute = watchZoomMute(recorder)   // before the mic starts: if you're already muted, nothing gets in
     do { try await recorder.start(allAudio: flag("--all-audio"), rawMic: flag("--raw-mic")) } catch { fail("Couldn't start recording: \(error.localizedDescription)") }
     print("◇ mic: \(recorder.micMode)")
 
@@ -339,6 +340,7 @@ func record() async {
     await waitForCtrlC()
     autoStop?.cancel()
     silenceStop.cancel()
+    zoomMute.cancel()
     poll.cancel()
     flusher.cancel(); flushQueue.sync {}
     lines.clearLive()
@@ -545,6 +547,8 @@ func selfTest() {
     let t5 = ZoomReader.parseTile("Lee Okafor, Computer audio unmuted")
     expect(t5?.name == "Lee Okafor" && t5?.muted == false, "Speaker view's big tile (no video field)")
     expect(ZoomReader.parseTile("Robin Hale, Computer audio muted, Video on")?.muted == true, "muted tile")
+    expect(ZoomMute.parse("Unmute my audio") == true && ZoomMute.parse("Mute my audio") == false, "zoom mute: the toolbar's audio button (Zoom 7.2.5)")
+    expect(ZoomMute.parse("Audio options") == nil && ZoomMute.parse("Mute") == false, "zoom mute: other buttons don't count")
     expect(ZoomReader.parseTalkingLabel("Talking: Dana Lee") == "Dana Lee", "floating window Talking: label")
 
     func reading(_ speaking: [String]) -> ZoomReading {
@@ -634,6 +638,7 @@ func selfTest() {
         expect(Settings.parseTerms("Lead Docket — our intake CRM\nLOIS: the AI assistant\nCall Capture - saves calls\nlead docket\n\nZoom").map(\.term) == ["Lead Docket", "LOIS", "Call Capture", "Zoom"], "ai: words to know, one per line, no repeats")
         expect(Settings.parseTerms("LOIS: the AI assistant").first?.meaning == "the AI assistant", "ai: a term's meaning")
         let older = try? JSONDecoder.muriflora.decode(Settings.self, from: Data(#"{"audioDays": 3}"#.utf8))
+        expect(older?.micOffWhenZoomMuted == true, "settings: mic left out while muted in Zoom, for settings saved before it existed")
         expect(older?.silenceStopMinutes == 30 && older?.audioDays == 3, "settings: stop after 30 minutes with no sound, for settings saved before it existed")
         expect(AI.parseCodex("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[]\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":5}}").usage.total == 105, "ai: Codex's answer and tokens")
         expect(AI.parseClaude("{\"result\":\"hi\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":10,\"output_tokens\":3}}").usage.total == 15, "ai: Claude's answer and tokens")
@@ -682,6 +687,10 @@ switch args.first {
 case "setup": await Setup.run()
 case "check": await check()
 case "probe": probe()
+case "mute": // debug: whether Zoom says you're muted, as the recorder sees it
+    let m = ZoomMute()
+    let v = m.isMuted()
+    print(v.map { $0 ? "muted in Zoom" : "not muted in Zoom" } ?? "can't tell (no Zoom meeting, or an unknown toolbar)")
 case "selftest": selfTest()
 case "regress":  // recording end to end, before a release (tools/regress.sh)
     exit(Regress.run() ? 0 : 1)

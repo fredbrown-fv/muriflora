@@ -13,6 +13,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Stop recording by itself after this many minutes with no sound on either track (paused time counts);
     /// 0 = never. For a recording left running after the meeting.
     public var silenceStopMinutes: Int = 30
+    /// While you're muted in Zoom, leave your mic out of the recording. Other meeting apps aren't read, so their
+    /// recordings always keep the mic.
+    public var micOffWhenZoomMuted: Bool = true
     /// Upload each finished meeting to Google Drive as a Google Doc.
     public var driveEnabled: Bool = false
     /// Folder path in Drive, created by Muriflora ("Muriflora/Transcripts").
@@ -134,6 +137,7 @@ public struct Settings: Codable, Equatable, Sendable {
         archiveDeletesDrive = (try? c.decode(Bool.self, forKey: .archiveDeletesDrive)) ?? d.archiveDeletesDrive
         openChatPanel = (try? c.decode(Bool.self, forKey: .openChatPanel)) ?? d.openChatPanel
         silenceStopMinutes = (try? c.decode(Int.self, forKey: .silenceStopMinutes)) ?? d.silenceStopMinutes
+        micOffWhenZoomMuted = (try? c.decode(Bool.self, forKey: .micOffWhenZoomMuted)) ?? d.micOffWhenZoomMuted
         driveEnabled = (try? c.decode(Bool.self, forKey: .driveEnabled)) ?? d.driveEnabled
         driveFolder = (try? c.decode(String.self, forKey: .driveFolder)) ?? d.driveFolder
         googleClientID = (try? c.decode(String.self, forKey: .googleClientID)) ?? d.googleClientID

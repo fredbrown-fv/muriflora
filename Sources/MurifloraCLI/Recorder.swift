@@ -150,8 +150,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
         } else {
             let zoom = content.applications.filter { $0.bundleIdentifier == ZoomReader.bundleID }
-            if zoom.isEmpty, ProcessInfo.processInfo.environment["MURIFLORA_REGRESS"] != nil {
-                // tests run without Zoom: capture no app at all, so the Zoom track is silence
+            if ProcessInfo.processInfo.environment["MURIFLORA_REGRESS"] != nil {
+                // tests capture no app at all, so the Zoom track is silence (a real meeting going on in Zoom
+                // must not end up in the tests' transcripts)
                 filter = SCContentFilter(display: display, excludingApplications: content.applications, exceptingWindows: [])
             } else {
                 guard !zoom.isEmpty else { throw MurifloraError("Zoom isn't running. Start your Zoom meeting first (or use --all-audio).") }
@@ -176,9 +177,18 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         stream = s
     }
 
+    /// Only touched on `queue`.
+    private var paused = false
+    private var micLeftOut = false
+
     /// Pause or resume both tracks.
-    func setPaused(_ paused: Bool) {
-        queue.async { [them, me] in them.muted = paused; me.muted = paused }
+    func setPaused(_ p: Bool) {
+        queue.async { [self] in paused = p; them.muted = p; me.muted = p || micLeftOut }
+    }
+
+    /// Leave the mic out (written as silence) while you're muted in Zoom; the call's track carries on.
+    func setMicLeftOut(_ out: Bool) {
+        queue.async { [self] in micLeftOut = out; me.muted = paused || out }
     }
 
     func stop() async {

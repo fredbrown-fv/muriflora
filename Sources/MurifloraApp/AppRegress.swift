@@ -118,7 +118,7 @@ enum AppRegress {
 
     private static func settings(_ app: AppDelegate) async {
         // every on/off switch that stays inside the app: click it, reopen Settings, see it changed; click it back
-        let switches = ["openChatPanel", "assistantAccess", "archiveDeletesDrive", "a-muted", "a-speaks",
+        let switches = ["openChatPanel", "micOffWhenZoomMuted", "assistantAccess", "archiveDeletesDrive", "a-muted", "a-speaks",
                         "x-contrast", "x-motion", "x-bigTargets", "x-spacing", "x-captions", "x-showTools", "x-announceLines", "x-announceStatus"]
         var stuck: [String] = []
         for id in switches {
