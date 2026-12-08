@@ -496,6 +496,8 @@ ol { padding-left: 20px; } code { font-size: 12px; background: var(--sand); padd
 .about p { margin: 8px 0; }
 .about ul { padding-left: 20px; margin: 8px 0; } .about li { margin: 6px 0; }
 .about .pron { color: var(--muted); font-size: 13px; }
+.about .relnotes { padding: 4px 14px; background: var(--bg); border-radius: 10px; max-height: 320px; overflow: auto; margin: 8px 0; }
+.about .relnotes h3 { margin: 14px 0 4px; } .about .relnotes h2 { font-size: 15px; margin: 10px 0 4px; } .about .relnotes p { margin: 6px 0; }
 .about .notes-pre { white-space: pre-wrap; font-size: 12.5px; background: var(--bg); border-radius: 10px; padding: 10px 12px; max-height: 220px; overflow: auto; }
 
 /* settings: categories + search */

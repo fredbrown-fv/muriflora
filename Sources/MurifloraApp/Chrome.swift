@@ -89,6 +89,18 @@ final class Updates {
 
     var notes: String { if case let .available(_, _, n) = status { return n }; return "" }
 
+    /// A published release on this Mac's channel (regular, or early too).
+    struct Release {
+        let version: String, tag: String, url: URL, notes: String, date: Date?, early: Bool
+    }
+    /// The channel's recent releases, newest first: what's new since yours, and earlier ones to go back to.
+    private(set) var releases: [Release] = []
+    /// Releases after yours, up to the one offered: their notes together say everything you'd get.
+    var whatsNew: [Release] {
+        guard let a = available, Self.newer(a.version, than: version) else { return releases.filter { $0.version == available?.version } }
+        return releases.filter { Self.newer($0.version, than: version) && !Self.newer($0.version, than: a.version) }
+    }
+
     /// Regular releases, or early releases too (GitHub "pre-releases"). Early releases come first to the people who
     /// opt in, so new work can be tried before everyone gets it; each one is later published again as a regular release.
     enum Channel: String { case regular, early }
@@ -114,6 +126,15 @@ final class Updates {
                 status = .failed("GitHub answered \(code)."); onChange?(); return
             }
             let releases = list.filter { $0["draft"] as? Bool != true && $0["tag_name"] is String }
+            let dates = ISO8601DateFormatter()
+            self.releases = releases.filter { channel == .early || $0["prerelease"] as? Bool != true }
+                .sorted { Self.newer(Self.ver($0), than: Self.ver($1)) }
+                .prefix(15)
+                .map { r in
+                    Release(version: Self.ver(r), tag: r["tag_name"] as? String ?? "", url: URL(string: r["html_url"] as? String ?? "") ?? repoURL!,
+                            notes: r["body"] as? String ?? "", date: (r["published_at"] as? String).flatMap { dates.date(from: $0) },
+                            early: r["prerelease"] as? Bool == true)
+                }
             let pick = { (early: Bool) in
                 releases.filter { early || $0["prerelease"] as? Bool != true }
                     .max { Self.newer(Self.ver($1), than: Self.ver($0)) }
@@ -165,14 +186,31 @@ final class Updates {
     /// A version that failed to install is tried again only after a day, so a broken build can't loop.
     func autoInstallIfReady(idle: Bool) {
         guard autoUpdate, idle, installing == nil, canInstall, let v = available?.version else { return }
+        // went back to an earlier release: don't put back the one that was left; a newer one installs as usual
+        if let skip = AppDefaults.store.string(forKey: "skipThrough"), !Self.newer(v, than: skip) { return }
         let failed = AppDefaults.store.dictionary(forKey: "updateFailed") as? [String: Double] ?? [:]
         if let t = failed[v], Date().timeIntervalSince1970 - t < 24 * 3600 { return }
         install()
     }
 
     func install() {
-        guard installing == nil, canInstall, let v = available?.version else { return }
-        let tag = latestTag.isEmpty ? "v" + v : latestTag
+        guard let v = available?.version else { return }
+        install(version: v, tag: latestTag.isEmpty ? "v" + v : latestTag)
+    }
+
+    /// Installs any release from the list, earlier ones included (a release that broke something can be left).
+    func install(release v: String) {
+        guard let r = releases.first(where: { $0.version == v }) else { return }
+        if let newest = releases.first?.version, Self.newer(newest, than: v) {
+            AppDefaults.store.set(newest, forKey: "skipThrough")   // going back: automatic updates leave it there
+        } else {
+            AppDefaults.store.removeObject(forKey: "skipThrough")
+        }
+        install(version: r.version, tag: r.tag)
+    }
+
+    private func install(version v: String, tag: String) {
+        guard installing == nil, canInstall else { return }
         installing = v; installError = nil; onChange?()
         let src = source, log = Self.logURL
         Task.detached {

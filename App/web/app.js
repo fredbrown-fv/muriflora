@@ -411,8 +411,17 @@ function aiInfoHTML(m) {
 function notesHTML(md) {
   if (!md && !ui.meeting?.aiEnabled) return `<div class="notes"><p class="empty">No notes: AI clean-up is off. Turn it on in Settings → AI clean-up to get notes for meetings from then on.</p></div>`;
   if (!md) return `<div class="notes"><p class="empty">No notes yet. They're written when the meeting ends.</p></div>`;
+  return `<div class="notes">${mdHTML(md)}</div>`;
+}
+
+/// Markdown as written in meeting notes and release notes: headings, lists, bold, italics, `code` and links.
+function mdHTML(md) {
   const out = []; let list = false;
-  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/_(.+?)_/g, "<i>$1</i>");
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[\s(])[_*]([^_*\s][^_*]*?)[_*](?=[\s.,;:!?)]|$)/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="#" data-url="$2">$1</a>');
   for (const raw of md.split("\n")) {
     const l = raw.trimEnd();
     if (/^# /.test(l)) continue;
@@ -424,7 +433,7 @@ function notesHTML(md) {
     else if (l.trim()) out.push(`<p>${inline(l)}</p>`);
   }
   if (list) out.push("</ul>");
-  return `<div class="notes">${out.join("")}</div>`;
+  return out.join("");
 }
 
 function wireMeeting(m) {
@@ -983,9 +992,12 @@ function wireFeedback() {
 function aboutHTML() {
   const a = ui.state?.app || {};
   const built = [a.build && "build " + esc(a.build), a.commit && "commit " + esc(a.commit)].filter(Boolean).join(" · ");
+  const day = d => d ? new Date(d).toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
+  const news = a.whatsNew?.length ? a.whatsNew : a.update?.notes ? [{ version: a.update.version, notes: a.update.notes }] : [];
+  const relNotes = rs => `<div class="relnotes notes">${rs.map(r => `<h3>${esc(r.version)}${r.early ? ' <span class="beta">early</span>' : ""}${r.date ? ` <span class="pron">${esc(day(r.date))}</span>` : ""}</h3>${mdHTML(r.notes || "No notes for this release.")}`).join("")}</div>`;
   const upd = a.update
-    ? `<p><b>${esc(a.updateStatus || `Muriflora ${a.update.version} is available.`)}</b> You have ${esc(a.version)}.</p>
-       ${a.update.notes ? `<div class="notes-pre">${esc(a.update.notes)}</div>` : ""}
+    ? `<p><b>${esc(a.updateStatus || `Muriflora ${a.update.version} is available.`)}</b> You have ${esc(a.version)}.${news.length > 1 ? ` What's changed in the ${news.length} releases since yours:` : ""}</p>
+       ${news.length ? relNotes(news) : ""}
        <p>${a.installing ? `<b>Installing ${esc(a.installing)}…</b> This takes a few minutes; Muriflora reopens by itself when it's done.`
           : a.canInstall ? `<button class="btn primary" id="installUpd">${a.updateVerb === "Switch to" ? "Switch to" : "Install"} ${esc(a.update.version)} now</button> <a href="#" data-url="${esc(a.update.url)}" style="margin-left:8px">What's new</a>`
           : `<button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button>`}</p>`
@@ -1005,6 +1017,7 @@ function aboutHTML() {
     <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: Muriflora tells you about new versions and you choose when to install. On: it installs them by itself when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
     <div class="field"><label>Get early releases<br><span class="pron">New features as soon as they're ready, before everyone else. They're less tested, so something is more likely to break. Switch this off any time to go back to the regular release.</span></label>${sw("earlyReleasesAbout", a.channel === "early")}</div>
     <p class="pron">${a.canInstall ? "Updates are built from the copy of the code this app was installed from." : "This copy wasn't installed from a git checkout, so updates are only announced."} Checking sends nothing about you or your meetings.</p></div>
+  ${otherVersions(a, relNotes, day)}
 
   <div class="card"><h2>The name</h2>
     <p><b>Muriflora</b> <span class="pron">(mur-ih-FLOR-uh)</span> is a Latin-style name for the wallflower: <i>mūrus</i> is a wall (<i>mūrī</i>, “of the wall”) and <i>flōs, flōris</i> is a flower, the word behind <i>Flōra</i>, the Roman goddess of flowers. It's a made-up compound rather than a word the Romans used; botanists call the plant <i>Erysimum cheiri</i>.</p>
@@ -1023,12 +1036,28 @@ function aboutHTML() {
     <p class="pron">Meetings are kept in your Documents folder, in Muriflora.</p></div>
   </div>`;
 }
+/// Every recent release on your channel, so you can go back to one that worked if a new one breaks something.
+function otherVersions(a, relNotes, day) {
+  const rs = (a.releases || []).filter(r => r.version !== a.version);
+  if (!rs.length || !a.canInstall) return "";
+  const pick = rs.find(r => r.version === ui.pickRelease) || rs.find(r => !a.update || r.version !== a.update.version) || rs[0];
+  return `<div class="card" id="versions"><h2>Install a different version</h2>
+    <p class="hint">If a release breaks something for you, go back to one that worked. Your meetings and settings stay as they are.</p>
+    <div class="field"><label>Version</label><select id="relPick">${rs.map(r => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(r.version)}${r.early ? " (early)" : ""}${r.date ? " · " + esc(day(r.date)) : ""}${r === rs[0] ? " · newest" : ""}</option>`).join("")}</select>
+      <button class="btn small" id="installRel" ${a.installing ? "disabled" : ""}>Install ${esc(pick.version)}</button></div>
+    ${relNotes([pick])}
+    <p class="pron">Muriflora closes and reopens on that version, which takes a few minutes. ${a.autoUpdate ? "Automatic updates won't put back a version you went back from; the next new release installs as usual." : ""}</p>
+    ${a.skipThrough && a.autoUpdate ? `<p class="pron">Automatic updates are skipping ${esc(a.skipThrough)} and earlier.</p>` : ""}</div>`;
+}
+
 document.addEventListener("change", e => {
+  if (e.target.id === "relPick") { ui.pickRelease = e.target.value; renderPage(true); }
   if (e.target.id === "autoUpdateAbout") post("settings", { values: { autoUpdate: e.target.checked } });
   if (e.target.id === "earlyReleasesAbout") post("settings", { values: { earlyReleases: e.target.checked } });
 });
 document.addEventListener("click", e => {
   if (e.target.id === "installUpd") { e.target.disabled = true; e.target.textContent = "Installing…"; post("installUpdate"); }
+  if (e.target.id === "installRel") { const v = document.querySelector("#relPick")?.value; if (v) { e.target.disabled = true; e.target.textContent = "Installing…"; post("installRelease", { version: v }); } }
   const u = e.target.closest("[data-url]"); if (u) { e.preventDefault(); post("openURL", { url: u.dataset.url }); }
   if (e.target.id === "checkUpd") post("checkUpdates");
 });

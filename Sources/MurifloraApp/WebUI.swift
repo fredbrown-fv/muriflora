@@ -175,6 +175,9 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "autoUpdate": u.autoUpdate, "channel": u.channel.rawValue, "updateVerb": u.updateVerb, "earlyBuild": u.isEarlyBuild, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(),
             "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
+            "whatsNew": u.whatsNew.map { Self.releaseInfo($0) },
+            "releases": u.releases.map { Self.releaseInfo($0) },
+            "skipThrough": AppDefaults.store.string(forKey: "skipThrough") ?? NSNull(),
             "lastChecked": u.lastChecked.map { Self.iso.string(from: $0) as Any } ?? NSNull(),
             "mcpCommand": "\"\(Self.cliPath)\" mcp", "cliPath": Self.cliPath,
             "mcpAdd": "claude mcp add --scope user muriflora -- \"\(Self.cliPath)\" mcp",
@@ -390,6 +393,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             NSPasteboard.general.setString(str("text"), forType: .string)
         case "checkUpdates": Task { await Updates.shared.check() }
         case "installUpdate": Updates.shared.install()
+        case "installRelease": Updates.shared.install(release: str("version"))
         case "openURL": if let u = URL(string: str("url")), u.scheme == "https" { NSWorkspace.shared.open(u) }
         case "settings":
             guard let v = m["values"] as? [String: Any] else { return }
@@ -415,6 +419,11 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             pushState()
         default: break
         }
+    }
+
+    private static func releaseInfo(_ r: Updates.Release) -> [String: Any] {
+        ["version": r.version, "url": r.url.absoluteString, "notes": r.notes, "early": r.early,
+         "date": r.date.map { iso.string(from: $0) as Any } ?? NSNull()]
     }
 
     private func applySettings(_ v: [String: Any]) {

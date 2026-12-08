@@ -104,6 +104,7 @@ enum AppRegress {
 
         // 17–22 settings, clicked on the settings page
         await settings(app)
+        await about(app)
         return finish(app)
     }
 
@@ -179,6 +180,38 @@ enum AppRegress {
         await click(app, "[data-text-step=\"0\"]")
         let reset = (Prefs.shared.a11y["textSize"] as? Double) ?? 1
         check(abs(bigger - 1.1) < 0.01 && abs(reset - 1) < 0.01, "settings: text size buttons make text bigger and reset it", "bigger \(bigger), reset \(reset)")
+    }
+
+    /// The About page with made-up releases (the real list comes from GitHub): notes are formatted, every release
+    /// since yours is listed, and an earlier one can be picked. Install isn't clicked: it would really reinstall.
+    private static func about(_ app: AppDelegate) async {
+        let r = { (v: String, early: Bool, notes: String) in "{version: '\(v)', early: \(early), url: 'https://example.com', date: '2026-12-0\(v.count % 9 + 1)T10:00:00Z', notes: \(WebUI.quote(notes))}" }
+        let list = [r("0.9.1-beta.2", true, "## New\n\n- **Stops by itself** after 30 minutes"), r("0.9.1-beta.1", true, "## Fixed\n\n- **Stop** works"),
+                    r("0.9.0", false, "## New\n\n- Pausing keeps the words"), r("0.8.9", false, "Older notes")]
+        _ = await js(app, """
+            const rs = [\(list.joined(separator: ","))];
+            Object.assign(ui.state.app, { version: '0.9.0', channel: 'early', canInstall: true, installing: null,
+              update: { version: '0.9.1-beta.2', url: 'https://example.com', notes: rs[0].notes }, whatsNew: rs.slice(0, 2), releases: rs });
+            go('about'); renderPage(true);
+            """)
+        let shown = await js(app, """
+            const n = document.querySelector('.about .relnotes');
+            return n ? { bold: n.querySelectorAll('b').length, raw: /\\*\\*|##/.test(n.textContent), versions: n.querySelectorAll('h3').length } : null
+            """) as? [String: Any]
+        check((shown?["bold"] as? Int ?? 0) >= 2 && shown?["raw"] as? Bool == false && shown?["versions"] as? Int == 2,
+              "about: release notes are formatted, one section per release since yours", "\(shown ?? [:])")
+        let picked = await js(app, """
+            const s = document.querySelector('#relPick'); if (!s) return null;
+            const options = [...s.options].map(o => o.value);
+            s.value = '0.8.9'; s.dispatchEvent(new Event('change', { bubbles: true }));
+            await new Promise(r => setTimeout(r, 100));
+            return { options, button: document.querySelector('#installRel')?.textContent, notes: document.querySelector('#versions .relnotes')?.textContent }
+            """) as? [String: Any]
+        let options = picked?["options"] as? [String] ?? []
+        check(options.contains("0.8.9") && !options.contains("0.9.0") && picked?["button"] as? String == "Install 0.8.9"
+              && (picked?["notes"] as? String ?? "").contains("Older notes"),
+              "about: an earlier version can be picked, with its notes", "\(picked ?? [:])")
+        app.web.pushState()   // put the real state back
     }
 
     private static func finish(_ app: AppDelegate) -> Bool {
