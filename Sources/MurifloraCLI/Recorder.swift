@@ -90,6 +90,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "muriflora.audio")
     private var voiceMic: VoiceMic?
+    private var fileMic: FileMic?
     /// How the mic is being recorded, for the log.
     private(set) var micMode = ""
 
@@ -112,12 +113,20 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         var why = ""
-        if !rawMic {
+        // regression tests feed a speech file in place of the microphone (MURIFLORA_TEST_MIC)
+        if let file = ProcessInfo.processInfo.environment["MURIFLORA_TEST_MIC"] {
+            let f = FileMic(url: URL(fileURLWithPath: file)) { [weak self] buffer, time in
+                guard let self else { return }
+                self.queue.async { self.me.write(buffer, at: time) }
+            }
+            try f.start(); fileMic = f; micMode = "test audio from \(URL(fileURLWithPath: file).lastPathComponent)"
+        }
+        if !rawMic, fileMic == nil {
             let v = mic(true)
             do { try v.start(); voiceMic = v; micMode = "voice processing (the call's sound is removed)" }
             catch { why = " (voice processing didn't start: \(error.localizedDescription))" }
         }
-        if voiceMic == nil {
+        if voiceMic == nil, fileMic == nil {
             // plain mic through the same path; ScreenCaptureKit's own mic comes back empty while another
             // recorder has voice processing on, so that's only the last resort
             let v = mic(false)
@@ -131,8 +140,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
         } else {
             let zoom = content.applications.filter { $0.bundleIdentifier == ZoomReader.bundleID }
-            guard !zoom.isEmpty else { throw MurifloraError("Zoom isn't running. Start your Zoom meeting first (or use --all-audio).") }
-            filter = SCContentFilter(display: display, including: zoom, exceptingWindows: [])
+            if zoom.isEmpty, ProcessInfo.processInfo.environment["MURIFLORA_REGRESS"] != nil {
+                // tests run without Zoom: capture no app at all, so the Zoom track is silence
+                filter = SCContentFilter(display: display, excludingApplications: content.applications, exceptingWindows: [])
+            } else {
+                guard !zoom.isEmpty else { throw MurifloraError("Zoom isn't running. Start your Zoom meeting first (or use --all-audio).") }
+                filter = SCContentFilter(display: display, including: zoom, exceptingWindows: [])
+            }
         }
         let cfg = SCStreamConfiguration()
         cfg.capturesAudio = true
@@ -160,6 +174,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() async {
         voiceMic?.stop()
         voiceMic = nil
+        fileMic?.stop()
+        fileMic = nil
         try? await stream?.stopCapture()
         stream = nil
         queue.sync {
@@ -248,6 +264,49 @@ final class VoiceMic {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
+}
+
+/// For regression tests: plays a speech file into the mic track in real time, over and over with 3 s of silence
+/// between, and silence once stopped, as if someone at the Mac kept reading it out.
+final class FileMic {
+    private let samples: [Float]
+    private let deliver: (AVAudioPCMBuffer, Double) -> Void
+    private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "file-mic"))
+    private let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+    private var pos = 0
+
+    init(url: URL, deliver: @escaping (AVAudioPCMBuffer, Double) -> Void) {
+        self.deliver = deliver
+        var s: [Float] = []
+        if let f = try? AVAudioFile(forReading: url), let src = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+           (try? f.read(into: src)) != nil, let conv = AVAudioConverter(from: f.processingFormat, to: fmt),
+           let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(Double(f.length) * 48_000 / f.processingFormat.sampleRate) + 4800) {
+            var given = false
+            _ = conv.convert(to: out, error: nil) { _, st in
+                if given { st.pointee = .endOfStream; return nil }
+                given = true; st.pointee = .haveData; return src
+            }
+            s = Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
+        }
+        samples = s + [Float](repeating: 0, count: 3 * 48_000)
+    }
+
+    func start() throws {
+        guard samples.count > 3 * 48_000 else { throw MurifloraError("Couldn't read the test audio file.") }
+        let chunk = 4_800   // 0.1 s
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        timer.setEventHandler { [self] in
+            let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(chunk))!
+            b.frameLength = AVAudioFrameCount(chunk)
+            let d = b.floatChannelData![0]
+            for i in 0..<chunk { d[i] = samples[(pos + i) % samples.count] }
+            pos = (pos + chunk) % samples.count
+            deliver(b, hostNow() - 0.1)
+        }
+        timer.resume()
+    }
+
+    func stop() { timer.cancel() }
 }
 
 struct MurifloraError: LocalizedError {

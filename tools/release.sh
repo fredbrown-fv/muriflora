@@ -11,6 +11,10 @@
 #            (install.sh clones main) get it too.
 # People on early releases are offered the regular release too, once it's newer (0.7.0 is newer than 0.7.0-beta.3).
 #
+# Before anything is tagged or pushed, the regression tests run (tools/regress.sh: about 2 minutes, quiet, nothing
+# of yours touched). If any fails, nothing is released. MURIFLORA_SKIP_TESTS=1 skips them; don't, unless a test
+# itself is broken and you've checked the app by hand.
+#
 # Notes come from the file, if given; otherwise GitHub writes them from the commits since the last release.
 # Needs a clean working tree, git push access and the gh command (signed in).
 set -euo pipefail
@@ -31,6 +35,14 @@ git rev-parse -q --verify "refs/tags/v$version" >/dev/null && fail "v$version al
 [[ -z $notes || -f $notes ]] || fail "No notes file at $notes"
 command -v gh >/dev/null || fail "Needs the gh command: brew install gh"
 if [[ -n $notes ]]; then notesArgs=(--notes-file "$notes"); else notesArgs=(--generate-notes); fi
+
+if [[ ${MURIFLORA_SKIP_TESTS:-} == 1 ]]; then
+  print -P "%F{yellow}⚠ Skipping the regression tests (MURIFLORA_SKIP_TESTS=1).%f"
+else
+  step "Regression tests, on next"
+  git checkout --quiet next
+  tools/regress.sh || fail "Regression tests failed, so nothing was released. Fix them, commit, and run this again."
+fi
 
 git fetch --quiet origin
 git rev-parse -q --verify refs/heads/next >/dev/null || { step "Making the next branch from main"; git branch next main; }

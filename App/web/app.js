@@ -57,9 +57,10 @@ function speakerColor(name) {
   return list[h % list.length] || "var(--ink)";
 }
 // ---------- accessibility ----------
-const A = () => ui.state?.a11y || {};
+// the app sends these inside settings
+const A = () => ui.state?.settings?.a11y || {};
 const mq = q => window.matchMedia(q).matches;
-function setA11y(v) { ui.state.a11y = { ...A(), ...v }; applyA11y(); post("settings", { values: { a11y: v } }); }
+function setA11y(v) { ui.state.settings.a11y = { ...A(), ...v }; applyA11y(); post("settings", { values: { a11y: v } }); }
 function showTextSize(v) { const l = $("#textSizeVal"); if (l) l.textContent = Math.round(v * 100) + "%"; $("#x-textSize")?.setAttribute("aria-valuetext", Math.round(v * 100) + " percent"); }
 function applyA11y() {
   const a = A(), c = document.documentElement.classList;

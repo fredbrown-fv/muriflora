@@ -57,6 +57,7 @@ final class Core {
     // MARK: paths
 
     var cliPath: String {
+        if let p = ProcessInfo.processInfo.environment["MURIFLORA_CLI"] { return p }
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/muriflora-cli").path
         if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/code/muriflora/.build/release/MurifloraCLI").path
@@ -116,7 +117,8 @@ final class Core {
     /// (The meeting ending stops the recorder on its own, without asking.)
     func requestStop() {
         guard isRecording, phase != .finishing else { return }
-        guard ZoomWatch.meetingWindowOpen() else { stop(); return }
+        // (regression tests click Stop with no one to answer the question)
+        guard ZoomWatch.meetingWindowOpen(), !AppRegress.on else { stop(); return }
         let a = NSAlert()
         a.messageText = "Your Zoom meeting is still going"
         a.informativeText = paused

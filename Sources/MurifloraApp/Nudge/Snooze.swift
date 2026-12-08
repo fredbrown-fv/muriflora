@@ -12,7 +12,7 @@ public final class Snooze {
     public init() {}
 
     public var until: Date? {
-        guard let t = UserDefaults.standard.object(forKey: key) as? Double else { return nil }
+        guard let t = AppDefaults.store.object(forKey: key) as? Double else { return nil }
         let date = Date(timeIntervalSince1970: t)
         return date > Date() ? date : nil
     }
@@ -26,7 +26,7 @@ public final class Snooze {
         set(calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: Date())!))
     }
 
-    public func resume() { UserDefaults.standard.removeObject(forKey: key) }
+    public func resume() { AppDefaults.store.removeObject(forKey: key) }
 
     /// Menu bar title while snoozed.
     public var title: [TitlePart] { until == nil ? [] : [.text("Zzz")] }
@@ -37,7 +37,7 @@ public final class Snooze {
         return "Snoozed for \(formatDuration(until.timeIntervalSinceNow))"
     }
 
-    private func set(_ date: Date) { UserDefaults.standard.set(date.timeIntervalSince1970, forKey: key) }
+    private func set(_ date: Date) { AppDefaults.store.set(date.timeIntervalSince1970, forKey: key) }
 }
 
 public extension MenuBuilder {

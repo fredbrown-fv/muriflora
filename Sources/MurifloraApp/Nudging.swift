@@ -7,7 +7,7 @@ final class Prefs {
     static let shared = Prefs()
     enum StartMode: String, CaseIterable { case ask, auto, off }
 
-    private let d = UserDefaults.standard
+    private let d = AppDefaults.store
     var startMode: StartMode {
         get { StartMode(rawValue: d.string(forKey: "startMode") ?? "") ?? .ask }
         set { d.set(newValue.rawValue, forKey: "startMode") }
@@ -128,4 +128,16 @@ final class MeetingNudge {
         let phase = alarm.ring(since: soundAt, now: now, context: ["meeting": core.meetingTitle ?? "this Zoom meeting"])
         state = phase == .silenced ? .missed : .asking
     }
+}
+
+/// Where the app keeps its preferences. Regression tests (MURIFLORA_REGRESS) get their own, emptied at each run,
+/// so a test run never changes yours.
+enum AppDefaults {
+    nonisolated(unsafe) static let store: UserDefaults = {
+        guard ProcessInfo.processInfo.environment["MURIFLORA_REGRESS"] != nil else { return .standard }
+        let name = "com.muriflora.regress"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }()
 }

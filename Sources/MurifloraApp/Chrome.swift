@@ -93,8 +93,8 @@ final class Updates {
     /// opt in, so new work can be tried before everyone gets it; each one is later published again as a regular release.
     enum Channel: String { case regular, early }
     var channel: Channel {
-        get { Channel(rawValue: UserDefaults.standard.string(forKey: "updateChannel") ?? "") ?? .regular }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "updateChannel"); onChange?(); Task { await check() } }
+        get { Channel(rawValue: AppDefaults.store.string(forKey: "updateChannel") ?? "") ?? .regular }
+        set { AppDefaults.store.set(newValue.rawValue, forKey: "updateChannel"); onChange?(); Task { await check() } }
     }
 
     func check() async {
@@ -153,8 +153,8 @@ final class Updates {
     /// Off by default, so a release can't reach anyone's Mac without them choosing to install it (if the
     /// GitHub account were ever compromised). When on, a newer release installs itself while nothing is recorded.
     var autoUpdate: Bool {
-        get { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? false }
-        set { UserDefaults.standard.set(newValue, forKey: "autoUpdate"); onChange?() }
+        get { AppDefaults.store.object(forKey: "autoUpdate") as? Bool ?? false }
+        set { AppDefaults.store.set(newValue, forKey: "autoUpdate"); onChange?() }
     }
 
     static var logURL: URL {
@@ -165,7 +165,7 @@ final class Updates {
     /// A version that failed to install is tried again only after a day, so a broken build can't loop.
     func autoInstallIfReady(idle: Bool) {
         guard autoUpdate, idle, installing == nil, canInstall, let v = available?.version else { return }
-        let failed = UserDefaults.standard.dictionary(forKey: "updateFailed") as? [String: Double] ?? [:]
+        let failed = AppDefaults.store.dictionary(forKey: "updateFailed") as? [String: Double] ?? [:]
         if let t = failed[v], Date().timeIntervalSince1970 - t < 24 * 3600 { return }
         install()
     }
@@ -203,9 +203,9 @@ final class Updates {
     }
 
     private func installFailed(_ v: String) {
-        var failed = UserDefaults.standard.dictionary(forKey: "updateFailed") as? [String: Double] ?? [:]
+        var failed = AppDefaults.store.dictionary(forKey: "updateFailed") as? [String: Double] ?? [:]
         failed[v] = Date().timeIntervalSince1970
-        UserDefaults.standard.set(failed, forKey: "updateFailed")
+        AppDefaults.store.set(failed, forKey: "updateFailed")
         installing = nil
         installError = "Couldn't install \(v). The details are in ~/Library/Logs/Muriflora/update.log."
         onChange?()

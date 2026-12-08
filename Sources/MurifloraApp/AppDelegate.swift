@@ -21,15 +21,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             core.reloadIndex()
             print(Feedback.diagnostics(core: core)); exit(0)
         }
+        // regression tests (tools/regress.sh) run their own copy beside yours, with their own folder and preferences
+        let testing = AppRegress.on
+        if testing { Prefs.shared.startMode = .off }
         // one copy only (login, the Dock and the crash-restart agent can all start it)
         let mine = ProcessInfo.processInfo.processIdentifier
-        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        if !testing, let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .first(where: { $0.processIdentifier != mine }) {
             other.activate()
             exit(0)
         }
-        safeMode = LaunchGuard.checkCrashLoop()
-        LoginItem.migrate()
+        if !testing {
+            safeMode = LaunchGuard.checkCrashLoop()
+            LoginItem.migrate()
+        }
         Appearance.apply(Prefs.shared.appearance)
 
         web = WebUI(core: core)
@@ -68,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = buildMainMenu()
         core.reloadIndex()
         core.runArchive()
+        if testing { Task { exit(await AppRegress.run(self) ? 0 : 1) }; return }
         core.recoverOnLaunch(safeMode: safeMode)
         if safeMode {
             core.nudge.problem("Muriflora keeps crashing, so automatic recording is paused.")
@@ -252,8 +258,8 @@ enum LoginItem {
     /// Earlier builds used a plain login item; switch to the agent once.
     static func migrate() {
         if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() }
-        if !UserDefaults.standard.bool(forKey: "agentAsked") {
-            UserDefaults.standard.set(true, forKey: "agentAsked")
+        if !AppDefaults.store.bool(forKey: "agentAsked") {
+            AppDefaults.store.set(true, forKey: "agentAsked")
             set(true)
         }
     }
@@ -265,7 +271,7 @@ enum LaunchGuard {
 
     /// true = safe mode (3+ unclean exits in 10 minutes).
     static func checkCrashLoop() -> Bool {
-        let d = UserDefaults.standard
+        let d = AppDefaults.store
         var crashes = (d.array(forKey: "crashTimes") as? [Double]) ?? []
         if d.object(forKey: "running") as? Bool == true { crashes.append(Date().timeIntervalSince1970) }
         crashes = crashes.filter { Date().timeIntervalSince1970 - $0 < 600 }
@@ -274,9 +280,9 @@ enum LaunchGuard {
         return crashes.count >= 3 && !d.bool(forKey: "safeModeOverride")
     }
 
-    static func cleanExit() { UserDefaults.standard.set(false, forKey: "running") }
+    static func cleanExit() { AppDefaults.store.set(false, forKey: "running") }
 
     static func leaveSafeMode() {
-        UserDefaults.standard.set([Double](), forKey: "crashTimes")
+        AppDefaults.store.set([Double](), forKey: "crashTimes")
     }
 }

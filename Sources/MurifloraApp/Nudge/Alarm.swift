@@ -61,7 +61,7 @@ public final class AlarmProfile: ObservableObject, Identifiable {
         self.detail = detail
         self.tokens = tokens
         self.defaults = defaults
-        let d = UserDefaults.standard
+        let d = AppDefaults.store
         func value<T>(_ field: String, _ fallback: T) -> T { d.object(forKey: "\(key).\(field)") as? T ?? fallback }
         sound = d.string(forKey: "\(key).sound").flatMap(Sound.init(rawValue:)) ?? defaults.sound
         volume = value("volume", defaults.volume)
@@ -106,7 +106,7 @@ public final class AlarmProfile: ObservableObject, Identifiable {
     var sampleContext: [String: String] { Dictionary(uniqueKeysWithValues: tokens.map { ($0.key, $0.value) }) }
 
     private func save(_ field: String, _ value: Any) {
-        UserDefaults.standard.set(value, forKey: "\(id).\(field)")
+        AppDefaults.store.set(value, forKey: "\(id).\(field)")
     }
 }
 

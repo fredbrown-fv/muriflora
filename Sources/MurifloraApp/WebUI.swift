@@ -86,6 +86,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var openMeetingIsLive: Bool { openSession != nil && core.sessionDir == openSession?.dir && core.isRecording }
 
     static var webDir: URL {
+        if let d = ProcessInfo.processInfo.environment["MURIFLORA_WEB"] { return URL(fileURLWithPath: d) }
         let bundled = Bundle.main.resourceURL!.appendingPathComponent("web")
         if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("index.html").path) { return bundled }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/code/muriflora/App/web")
