@@ -142,7 +142,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             },
             "settings": [
                 "audioDays": s.audioDays, "transcriptDays": s.transcriptDays, "archiveDeletesDrive": s.archiveDeletesDrive,
-                "openChatPanel": s.openChatPanel, "driveEnabled": s.driveEnabled, "driveFolder": s.driveFolder,
+                "openChatPanel": s.openChatPanel, "silenceStopMinutes": s.silenceStopMinutes, "driveEnabled": s.driveEnabled, "driveFolder": s.driveFolder,
                 "noticeMode": s.noticeMode.rawValue, "noticeLookback": s.noticeLookback, "noticeText": s.noticeText,
                 "noticeDefault": Settings.defaultNoticeText,
                 "assistantAccess": s.assistantAccess, "nicknames": Settings.tidy(s.nicknames),
@@ -423,6 +423,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let x = v["transcriptDays"] as? Int { s.transcriptDays = max(1, x) }
         if let x = v["archiveDeletesDrive"] as? Bool { s.archiveDeletesDrive = x }
         if let x = v["openChatPanel"] as? Bool { s.openChatPanel = x }
+        if let x = v["silenceStopMinutes"] as? Int { s.silenceStopMinutes = min(600, max(0, x)) }
         if let x = v["driveEnabled"] as? Bool { s.driveEnabled = x }
         if let x = v["driveFolder"] as? String { s.driveFolder = x }
         if let x = v["googleClientID"] as? String { s.googleClientID = x }

@@ -17,10 +17,17 @@ final class TrackWriter {
     /// Paused: sound is written as silence, so time keeps running in the file but nothing is heard or transcribed.
     /// Only touched on the recorder's audio queue.
     var muted = false
+    /// Host-clock time sound was last heard on this track (not while paused). Starts at the recording's start.
+    var lastSound: Double { soundLock.lock(); defer { soundLock.unlock() }; return heard }
+    private var heard: Double
+    private let soundLock = NSLock()
+    /// Louder than this counts as sound (about −40 dBFS): speech, not the hiss of a quiet room.
+    static let soundLevel: Float = 0.01
 
     init(url: URL, sessionStart: Double) {
         self.url = url
         self.sessionStart = sessionStart
+        heard = sessionStart
     }
 
     func append(_ sb: CMSampleBuffer) {
@@ -70,7 +77,10 @@ final class TrackWriter {
             framesWritten += AVAudioFramePosition(buffer.frameLength)
             onBuffer?(buffer)
             if let ch = buffer.floatChannelData?[0] {
-                for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(ch[i])) }
+                var loud: Float = 0
+                for i in 0..<Int(buffer.frameLength) { loud = max(loud, abs(ch[i])) }
+                peak = max(peak, loud)
+                if !muted, loud > TrackWriter.soundLevel { soundLock.lock(); heard = hostNow(); soundLock.unlock() }
             }
         } catch {
             fputs("audio write error (\(url.lastPathComponent)): \(error)\n", stderr)
@@ -150,7 +160,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let cfg = SCStreamConfiguration()
         cfg.capturesAudio = true
-        cfg.captureMicrophone = voiceMic == nil
+        cfg.captureMicrophone = voiceMic == nil && fileMic == nil   // the last resort; never beside the test speech
         cfg.excludesCurrentProcessAudio = true
         cfg.sampleRate = 48_000
         cfg.channelCount = 1

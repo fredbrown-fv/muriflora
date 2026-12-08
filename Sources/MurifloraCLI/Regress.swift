@@ -50,13 +50,14 @@ enum Regress {
         private var text = ""
         var output: String { lock.lock(); defer { lock.unlock() }; return text }
 
-        init(root: URL, mic: URL?) throws {
+        init(root: URL, mic: URL?, silenceStop: Double = 25) throws {
             process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
             process.arguments = ["record", "--out", root.path, "--install-model"]
             var env = ProcessInfo.processInfo.environment
             env["MURIFLORA_ROOT"] = root.path
             env["MURIFLORA_REGRESS"] = "1"
             env["MURIFLORA_TEST_MIC"] = mic?.path
+            env["MURIFLORA_SILENCE_SECONDS"] = String(silenceStop)   // short, so the silence stop can be tested
             process.environment = env
             let pipe = Pipe()
             process.standardOutput = pipe; process.standardError = pipe
@@ -167,6 +168,7 @@ enum Regress {
               "resume: words are transcribed again")
 
         // 12–16 stop
+        check(!rec.output.contains("■ No sound for"), "silence: doesn't stop while there's sound (pauses under the limit)")
         rec.signal(SIGINT)
         let stopped = wait(until: { !rec.process.isRunning }, timeout: 120)
         check(stopped && rec.process.terminationStatus == 0, "stop: finishes within 2 minutes", stopped ? "exit \(rec.process.terminationStatus)" : "still running")
@@ -182,7 +184,17 @@ enum Regress {
         let quiet = peak(dir.appendingPathComponent("me.caf"), from: pausedAt + 1, to: resumedAt - 1)
         check(quiet >= 0 && quiet < 0.0001, "pause: the mic track is silent while paused", "peak \(quiet)")
 
-        // 17 the real microphone, through voice processing
+        // 17–18 a recording left paused stops by itself once nothing has been heard for the limit (here 12 s)
+        print("Recording (left paused, stops by itself after 12 s with no sound):")
+        guard let idle = try? Recording(root: root, mic: mic, silenceStop: 12) else { check(false, "silence: start the recorder"); return false }
+        defer { idle.end() }
+        if wait(until: { idle.dir.map { !speech($0).isEmpty } ?? false }, timeout: 40) { idle.signal(SIGUSR1) }
+        let ended = wait(until: { !idle.process.isRunning }, timeout: 90)
+        check(ended && idle.output.contains("■ No sound for"), "silence: a recording with no sound stops by itself", ended ? "exit \(idle.process.terminationStatus)" : "still running")
+        let idleText = idle.dir.flatMap { try? String(contentsOf: $0.appendingPathComponent("transcript.md"), encoding: .utf8) } ?? ""
+        check(ended && idle.process.terminationStatus == 0 && !idleText.isEmpty, "silence: and still writes the transcript")
+
+        // 19 the real microphone, through voice processing
         print("Recording (real microphone, a few seconds):")
         guard let real = try? Recording(root: root, mic: nil) else { check(false, "real mic: start the recorder"); return false }
         defer { real.end() }

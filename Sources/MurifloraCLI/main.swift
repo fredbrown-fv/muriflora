@@ -335,8 +335,10 @@ func record() async {
         }
     }
     let autoStop = flag("--no-auto-stop") ? nil : watchForMeetingEnd()
+    let silenceStop = watchForSilence(recorder)
     await waitForCtrlC()
     autoStop?.cancel()
+    silenceStop.cancel()
     poll.cancel()
     flusher.cancel(); flushQueue.sync {}
     lines.clearLive()
@@ -380,6 +382,30 @@ func watchForMeetingEnd() -> Thread {
                 }
             } else { seen = true; missing = 0 }
             Thread.sleep(forTimeInterval: 2)
+        }
+    }
+    t.start()
+    return t
+}
+
+/// After Settings → "Stop after this long with no sound" (30 minutes unless changed) with nothing heard on either
+/// track, paused time included, stop as if Ctrl-C was pressed: a recording left running isn't kept for hours.
+/// The setting is read again each time, so changing it during a recording counts.
+func watchForSilence(_ recorder: Recorder) -> Thread {
+    let t = Thread {
+        while !Thread.current.isCancelled {
+            Thread.sleep(forTimeInterval: 5)
+            // MURIFLORA_SILENCE_SECONDS: the regression tests' shorter limit
+            let limit = ProcessInfo.processInfo.environment["MURIFLORA_SILENCE_SECONDS"].flatMap(Double.init)
+                ?? Double(Settings.load().silenceStopMinutes) * 60
+            guard limit > 0 else { continue }
+            let quiet = hostNow() - max(recorder.me.lastSound, recorder.them.lastSound)
+            if quiet >= limit {
+                let mins = Int((quiet / 60).rounded())
+                print(mins >= 1 ? "■ No sound for \(mins) minute\(mins == 1 ? "" : "s"): finishing up." : "■ No sound for \(Int(quiet)) seconds: finishing up.")
+                kill(getpid(), SIGINT)
+                return
+            }
         }
     }
     t.start()
@@ -607,6 +633,8 @@ func selfTest() {
         expect(Cleaner.apply("we", "the whole sentence is now different", to: "we said") == nil, "cleanup: a long rewrite is refused")
         expect(Settings.parseTerms("Lead Docket — our intake CRM\nLOIS: the AI assistant\nCall Capture - saves calls\nlead docket\n\nZoom").map(\.term) == ["Lead Docket", "LOIS", "Call Capture", "Zoom"], "ai: words to know, one per line, no repeats")
         expect(Settings.parseTerms("LOIS: the AI assistant").first?.meaning == "the AI assistant", "ai: a term's meaning")
+        let older = try? JSONDecoder.muriflora.decode(Settings.self, from: Data(#"{"audioDays": 3}"#.utf8))
+        expect(older?.silenceStopMinutes == 30 && older?.audioDays == 3, "settings: stop after 30 minutes with no sound, for settings saved before it existed")
         expect(AI.parseCodex("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[]\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":5}}").usage.total == 105, "ai: Codex's answer and tokens")
         expect(AI.parseClaude("{\"result\":\"hi\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":10,\"output_tokens\":3}}").usage.total == 15, "ai: Claude's answer and tokens")
         expect(AI.parseGemini("{\"response\":\"hi\",\"stats\":{\"models\":{\"gemini-x\":{\"tokens\":{\"prompt\":7,\"candidates\":2}}}}}").usage.total == 9, "ai: Gemini's answer and tokens")

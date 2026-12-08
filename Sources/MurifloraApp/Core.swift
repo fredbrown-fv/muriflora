@@ -193,6 +193,8 @@ final class Core {
             changed()
         } else if line.hasPrefix("Transcribing") || line.hasPrefix("Writing notes") || line.hasPrefix("■") {
             if phase == .recording { phase = .finishing; stopStarted = stopStarted ?? Date() }
+            // stopped by itself after a long silence: don't start asking to record the same meeting again
+            if line.hasPrefix("■ No sound for") { nudge.decline() }
             changed()
         } else if line.hasPrefix("◇ notice: ") {
             let rest = line.dropFirst("◇ notice: ".count).split(separator: " ", maxSplits: 1).map(String.init)

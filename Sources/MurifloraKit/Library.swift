@@ -10,6 +10,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var archiveDeletesDrive: Bool = false
     /// Open Zoom's chat panel when recording starts, so chat can be captured.
     public var openChatPanel: Bool = true
+    /// Stop recording by itself after this many minutes with no sound on either track (paused time counts);
+    /// 0 = never. For a recording left running after the meeting.
+    public var silenceStopMinutes: Int = 30
     /// Upload each finished meeting to Google Drive as a Google Doc.
     public var driveEnabled: Bool = false
     /// Folder path in Drive, created by Muriflora ("Muriflora/Transcripts").
@@ -130,6 +133,7 @@ public struct Settings: Codable, Equatable, Sendable {
         transcriptDays = (try? c.decode(Int.self, forKey: .transcriptDays)) ?? d.transcriptDays
         archiveDeletesDrive = (try? c.decode(Bool.self, forKey: .archiveDeletesDrive)) ?? d.archiveDeletesDrive
         openChatPanel = (try? c.decode(Bool.self, forKey: .openChatPanel)) ?? d.openChatPanel
+        silenceStopMinutes = (try? c.decode(Int.self, forKey: .silenceStopMinutes)) ?? d.silenceStopMinutes
         driveEnabled = (try? c.decode(Bool.self, forKey: .driveEnabled)) ?? d.driveEnabled
         driveFolder = (try? c.decode(String.self, forKey: .driveFolder)) ?? d.driveFolder
         googleClientID = (try? c.decode(String.self, forKey: .googleClientID)) ?? d.googleClientID

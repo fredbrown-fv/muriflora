@@ -156,6 +156,14 @@ enum AppRegress {
         let terms = Settings.load().vocabulary
         check(terms.count == 2 && terms.first?.term == "Lead Docket" && terms.first?.meaning == "our intake CRM", "settings: Words to know are saved", "\(terms)")
 
+        let silence = Settings.load().silenceStopMinutes
+        _ = await js(app, "const n = document.querySelector('#silenceStopMinutes'); n.value = '45'; n.dispatchEvent(new Event('change', { bubbles: true }))")
+        await pause(0.5)
+        let saved = Settings.load().silenceStopMinutes
+        _ = await js(app, "const n = document.querySelector('#silenceStopMinutes'); n.value = '\(silence)'; n.dispatchEvent(new Event('change', { bubbles: true }))")
+        await pause(0.5)
+        check(saved == 45 && Settings.load().silenceStopMinutes == silence, "settings: stop-after-no-sound minutes are saved", "saved \(saved)")
+
         // start mode: off → ask → off, quickly (the test app must never start recording on its own)
         await click(app, "input[name=mode][value=ask]")
         let asked = Prefs.shared.startMode == .ask
