@@ -679,7 +679,10 @@ func borderTest() async {
 // The MCP server for Claude reads files only: no window server, no permissions, nothing else on stdout.
 if args.first == "mcp" { MCPServer.run(); exit(0) }
 
-_ = NSApplication.shared // window-server connection, needed for the green-border captures
+// window-server connection, needed for the green-border captures. The recorder runs from inside Muriflora.app, so
+// without this macOS takes it for a second copy of the app: another Dock icon, bouncing because it never finishes
+// launching.
+NSApplication.shared.setActivationPolicy(.prohibited)
 signal(SIGPIPE, SIG_IGN) // if the menu-bar app goes away, keep recording instead of dying on the closed pipe
 setvbuf(stdout, nil, _IOLBF, 0) // line by line, so the menu-bar app sees each update as it happens
 

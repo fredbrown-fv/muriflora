@@ -20,10 +20,12 @@ step() { print -P "%F{green}==>%f %B$1%b" }
 # screen capture needs a display: wake it and keep it awake until the tests finish
 caffeinate -du -w $$ &
 
+# the release build: it's what ships, and the Mac's security software (Elastic Endpoint) has been killing the
+# debug build of the app on sight (SIGKILL, no crash report) while leaving the release build alone
 step "Building"
-swift build 2>&1 | grep -E 'error:|Build complete' || fail "Build failed."
-swift build 2>&1 | grep -q 'Build complete' || fail "Build failed."
-bin=$(swift build --show-bin-path)
+swift build -c release -Xswiftc -suppress-warnings 2>&1 | grep -E 'error:|Build complete' || fail "Build failed."
+swift build -c release -Xswiftc -suppress-warnings 2>&1 | grep -q 'Build complete' || fail "Build failed."
+bin=$(swift build -c release --show-bin-path)
 
 tmp=$(mktemp -d -t muriflora-regress)
 trap 'rm -rf "$tmp"' EXIT

@@ -124,6 +124,20 @@ enum Regress {
         for i in 0..<Int(b.frameLength) { m = max(m, abs(d[i])) }
         return m
     }
+    /// How macOS lists a process: "Foreground" has a Dock icon, "BackgroundOnly" doesn't.
+    static func appType(_ pid: Int32) -> String? {
+        let p = Process(); let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/lsappinfo")
+        p.arguments = ["list"]
+        p.standardOutput = pipe
+        guard (try? p.run()) != nil else { return nil }
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        guard let line = out.split(separator: "\n").first(where: { $0.contains("pid = \(pid) ") }),
+              let r = line.range(of: "type=\"") else { return nil }
+        return line[r.upperBound...].split(separator: "\"").first.map(String.init)
+    }
+
     /// Recording time now, from the recorder's own start.
     static func elapsed(_ dir: URL) -> Double { seconds(dir.appendingPathComponent("me.caf")) }
 
@@ -141,6 +155,8 @@ enum Regress {
         guard let dir = rec.dir else { return false }
         check(wait(until: { rec.output.contains("◇ mic: test audio") }, timeout: 5), "record: mic comes from the test speech")
         check(FileManager.default.fileExists(atPath: dir.appendingPathComponent("recording.json").path), "record: marks the meeting as being recorded")
+        check(appType(rec.process.processIdentifier) == "BackgroundOnly", "record: no Dock icon of its own (it isn't a second Muriflora app)",
+              appType(rec.process.processIdentifier) ?? "not known to macOS")
 
         // 4–5 words become lines while recording, with no Zoom meeting to read speakers from
         check(wait(until: { !speech(dir).isEmpty }, timeout: 40), "live: your words become lines without a Zoom meeting")
