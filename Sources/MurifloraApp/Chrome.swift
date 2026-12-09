@@ -209,8 +209,30 @@ final class Updates {
         install(version: r.version, tag: r.tag)
     }
 
-    private func install(version v: String, tag: String) {
-        guard installing == nil, canInstall else { return }
+    /// True while a recording is going or its transcript is being written (set by the app delegate). An install
+    /// asked for then waits; so does the restart at the end of one, if a meeting started while it was building.
+    var busy: () -> Bool = { false }
+    /// A version asked for while recording: it installs once the recording ends.
+    private(set) var waiting: String?
+    private var waitingTag = ""
+    /// The new build is in place but a recording started meanwhile: reopen once it ends.
+    private(set) var relaunchWaiting = false
+
+    /// Called every few seconds: starts a waiting install, or the waiting restart, once nothing is recorded.
+    func whenIdle() {
+        guard !busy() else { return }
+        if relaunchWaiting { relaunch(); return }
+        if let v = waiting { waiting = nil; install(version: v, tag: waitingTag) }
+    }
+
+    func cancelWaiting() { waiting = nil; onChange?() }
+
+    func install(version v: String, tag: String) {
+        guard installing == nil, !relaunchWaiting else { return }
+        // never mid-recording: the update replaces the recorder's own files and reopens the app
+        if busy() { waiting = v; waitingTag = tag; installError = nil; onChange?(); return }
+        guard canInstall else { return }
+        waiting = nil
         installing = v; installError = nil; onChange?()
         let src = source, log = Self.logURL
         Task.detached {
@@ -235,7 +257,12 @@ final class Updates {
             if (try? p.run()) != nil { p.waitUntilExit(); ok = p.terminationStatus == 0 }
             try? out?.close()
             await MainActor.run {
-                if ok { Updates.shared.relaunch() } else { Updates.shared.installFailed(v) }
+                if !ok { Updates.shared.installFailed(v) }
+                else if Updates.shared.busy() {   // a meeting started while it built: reopen after the recording
+                    Updates.shared.installing = nil
+                    Updates.shared.relaunchWaiting = true
+                    Updates.shared.onChange?()
+                } else { Updates.shared.relaunch() }
             }
         }
     }

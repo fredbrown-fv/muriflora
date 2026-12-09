@@ -12,8 +12,16 @@ COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "")
 REPO=$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#p' || true)
 WORK=.build/app; mkdir -p "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents"
-cp .build/release/MurifloraApp "$APP/Contents/MacOS/Muriflora"
-cp .build/release/MurifloraCLI "$APP/Contents/MacOS/muriflora-cli"
+# Sign with the local certificate when there is one: macOS then ties permissions to "this app ID + this
+# certificate", so they survive rebuilds. Without it, ad-hoc signing ties them to this exact build.
+IDENTITY="Muriflora Local Signing"
+if security find-identity -p codesigning | grep -q "$IDENTITY"; then SIGN="$IDENTITY"; else
+  SIGN="-"; echo "note: no '$IDENTITY' certificate, signing ad hoc (permissions reset on each rebuild)"; fi
+# Put each program in place as a new file (copy beside it, then rename over it), never by writing over the old
+# one: a recorder or app still running from the old file keeps it, instead of macOS killing it mid-meeting.
+place() { cp "$1" "$2.new"; [ -n "${3:-}" ] && codesign --force --sign "$SIGN" --identifier "$3" "$2.new"; mv -f "$2.new" "$2" }
+place .build/release/MurifloraApp "$APP/Contents/MacOS/Muriflora"
+place .build/release/MurifloraCLI "$APP/Contents/MacOS/muriflora-cli" local.muriflora.cli
 rm -rf "$APP/Contents/Resources/web"; cp -R App/web "$APP/Contents/Resources/web"
 
 # app icon: drawn by App/icon/make-icon.swift, rebuilt when the script changes
@@ -69,12 +77,6 @@ cat > "$APP/Contents/Library/LaunchAgents/local.muriflora.agent.plist" <<PLIST
 </dict></plist>
 PLIST
 
-# Sign with the local certificate when there is one: macOS then ties permissions to "this app ID + this
-# certificate", so they survive rebuilds. Without it, ad-hoc signing ties them to this exact build.
-IDENTITY="Muriflora Local Signing"
-if security find-identity -p codesigning | grep -q "$IDENTITY"; then SIGN="$IDENTITY"; else
-  SIGN="-"; echo "note: no '$IDENTITY' certificate, signing ad hoc (permissions reset on each rebuild)"; fi
-codesign --force --sign "$SIGN" --identifier local.muriflora.cli "$APP/Contents/MacOS/muriflora-cli"
 codesign --force --sign "$SIGN" "$APP"
 codesign -d -r- "$APP" 2>&1 | grep designated
 touch "$APP"   # so Finder and the Dock pick up the new icon

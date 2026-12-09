@@ -159,6 +159,7 @@ function renderFoot() {
   const a = ui.state?.app; if (!a) return;
   $("#sideFoot").innerHTML = `<a href="#" data-route="about">About Muriflora</a>`
     + (a.installing ? `<span class="upd">Installing ${esc(a.installing)}…</span>`
+      : a.installWaiting || a.relaunchWaiting ? `<a href="#" data-route="about" class="upd">Update after this recording</a>`
       : a.update ? `<a href="#" data-route="about" class="upd">⬆︎ ${esc(a.updateVerb || "Update to")} ${esc(a.update.version)}</a>` : `<span>v${esc(a.version)} <span class="beta">${a.earlyBuild ? "early" : "beta"}</span></span>`);
 }
 
@@ -1000,6 +1001,8 @@ function aboutHTML() {
     ? `<p><b>${esc(a.updateStatus || `Muriflora ${a.update.version} is available.`)}</b> You have ${esc(a.version)}.${news.length > 1 ? ` What's changed in the ${news.length} releases since yours:` : ""}</p>
        ${news.length ? relNotes(news) : ""}
        <p>${a.installing ? `<b>Installing ${esc(a.installing)}…</b> This takes a few minutes; Muriflora reopens by itself when it's done.`
+          : a.relaunchWaiting ? `<b>The update is installed.</b> Muriflora reopens with it once this recording finishes.`
+          : a.installWaiting ? `<b>${esc(a.installWaiting)} installs when this recording finishes.</b> Updating mid-meeting would stop the recorder. <a href="#" id="cancelInstall">Don't install it</a>`
           : a.canInstall ? `<button class="btn primary" id="installUpd">${a.updateVerb === "Switch to" ? "Switch to" : "Install"} ${esc(a.update.version)} now</button> <a href="#" data-url="${esc(a.update.url)}" style="margin-left:8px">What's new</a>`
           : `<button class="btn primary" data-url="${esc(a.update.url)}">Get version ${esc(a.update.version)} on GitHub</button>`}</p>`
     : `<p>${esc(a.updateStatus || "")}${a.lastChecked ? ` <span class="pron">Last checked ${esc(new Date(a.lastChecked).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}.</span>` : ""}</p>`;
@@ -1014,6 +1017,8 @@ function aboutHTML() {
   <div class="card"><h2>Updates</h2>${upd}
     <p><button class="btn" id="checkUpd" ${a.checking ? "disabled" : ""}>${a.checking ? "Checking…" : "Check for Updates"}</button>
     ${a.repo ? `<a href="#" data-url="https://github.com/${esc(a.repo)}" style="margin-left:10px">github.com/${esc(a.repo)}</a>` : ""}</p>
+    ${!a.update && a.relaunchWaiting ? `<p><b>The update is installed.</b> Muriflora reopens with it once this recording finishes.</p>`
+      : !a.update && a.installWaiting ? `<p><b>${esc(a.installWaiting)} installs when this recording finishes.</b> Updating mid-meeting would stop the recorder. <a href="#" id="cancelInstall">Don't install it</a></p>` : ""}
     ${a.installError ? `<p class="bad">${esc(a.installError)}</p>` : ""}
     <div class="field"><label>Keep Muriflora up to date automatically<br><span class="pron">Off: Muriflora tells you about new versions and you choose when to install. On: it installs them by itself when nothing is being recorded.</span></label>${sw("autoUpdateAbout", a.autoUpdate)}</div>
     <div class="field"><label>Get early releases<br><span class="pron">New features as soon as they're ready, before everyone else. They're less tested, so something is more likely to break. Switch this off any time to go back to the regular release.</span></label>${sw("earlyReleasesAbout", a.channel === "early")}</div>
@@ -1045,7 +1050,7 @@ function otherVersions(a, relNotes, day) {
   return `<div class="card" id="versions"><h2>Install a different version</h2>
     <p class="hint">If a release breaks something for you, go back to one that worked. Your meetings and settings stay as they are.</p>
     <div class="field"><label>Version</label><select id="relPick">${rs.map(r => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(r.version)}${r.early ? " (early)" : ""}${r.date ? " · " + esc(day(r.date)) : ""}${r === rs[0] ? " · newest" : ""}</option>`).join("")}</select>
-      <button class="btn small" id="installRel" ${a.installing ? "disabled" : ""}>Install ${esc(pick.version)}</button></div>
+      <button class="btn small" id="installRel" ${a.installing || a.relaunchWaiting ? "disabled" : ""}>Install ${esc(pick.version)}</button></div>
     ${relNotes([pick])}
     <p class="pron">Muriflora closes and reopens on that version, which takes a few minutes. ${a.autoUpdate ? "Automatic updates won't put back a version you went back from; the next new release installs as usual." : ""}</p>
     ${a.skipThrough && a.autoUpdate ? `<p class="pron">Automatic updates are skipping ${esc(a.skipThrough)} and earlier.</p>` : ""}</div>`;
@@ -1057,6 +1062,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "earlyReleasesAbout") post("settings", { values: { earlyReleases: e.target.checked } });
 });
 document.addEventListener("click", e => {
+  if (e.target.id === "cancelInstall") { e.preventDefault(); post("cancelInstall"); }
   if (e.target.id === "installUpd") { e.target.disabled = true; e.target.textContent = "Installing…"; post("installUpdate"); }
   if (e.target.id === "installRel") { const v = document.querySelector("#relPick")?.value; if (v) { e.target.disabled = true; e.target.textContent = "Installing…"; post("installRelease", { version: v }); } }
   const u = e.target.closest("[data-url]"); if (u) { e.preventDefault(); post("openURL", { url: u.dataset.url }); }

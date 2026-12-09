@@ -61,6 +61,11 @@ enum AppRegress {
         check(await wait(45) { await jsBool(app, "return [...document.querySelectorAll('.lines .line:not(.event) .text, #partial .line')].some(l => l.textContent.trim().length > 3)") },
               "live: the live transcript shows words as they're said")
 
+        // an update asked for mid-recording waits for the recording to end (it replaces the recorder's files)
+        Updates.shared.install(version: "9.9.9", tag: "v9.9.9")
+        check(Updates.shared.waiting == "9.9.9" && Updates.shared.installing == nil, "update: asked for while recording, it waits until the recording ends")
+        Updates.shared.cancelWaiting()
+
         // 7–9 pause and resume
         _ = await js(app, "document.querySelector('#pauseBtn').click()")
         check(await wait(8) { let shown = await jsBool(app, "return !!document.querySelector('#resumeBtn')"); return core.paused && shown },

@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.orderFrontRegardless()
         }
         Updates.shared.onChange = { [weak self] in self?.refresh() }
+        Updates.shared.busy = { [weak self] in self.map { $0.core.isRecording || $0.core.phase == .finishing } ?? false }
         NSApp.mainMenu = buildMainMenu()
         core.reloadIndex()
         core.runArchive()
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             core.tick()
         }
         if tickCount % 2 == 0 { web.tick() }
+        if tickCount % 5 == 0 { Updates.shared.whenIdle() }
         if tickCount % 60 == 0 {   // a quiet moment to install an update: nothing recording, no meeting on
             Updates.shared.autoInstallIfReady(idle: !safeMode && core.phase == .idle && !core.inMeeting && core.nudge.state == .quiet)
         }

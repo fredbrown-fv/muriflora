@@ -172,7 +172,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         full["app"] = [
             "version": u.version, "build": u.build, "commit": u.commit, "repo": u.repo,
             "updateStatus": u.statusText, "checking": u.status == .checking,
-            "autoUpdate": u.autoUpdate, "channel": u.channel.rawValue, "updateVerb": u.updateVerb, "earlyBuild": u.isEarlyBuild, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(),
+            "autoUpdate": u.autoUpdate, "channel": u.channel.rawValue, "updateVerb": u.updateVerb, "earlyBuild": u.isEarlyBuild, "canInstall": u.canInstall, "installing": u.installing ?? NSNull(), "installWaiting": u.waiting ?? NSNull(), "relaunchWaiting": u.relaunchWaiting,
             "installError": u.installError ?? NSNull(),
             "update": u.available.map { ["version": $0.version, "url": $0.url.absoluteString, "notes": u.notes] as Any } ?? NSNull(),
             "whatsNew": u.whatsNew.map { Self.releaseInfo($0) },
@@ -394,6 +394,7 @@ final class WebUI: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "checkUpdates": Task { await Updates.shared.check() }
         case "installUpdate": Updates.shared.install()
         case "installRelease": Updates.shared.install(release: str("version"))
+        case "cancelInstall": Updates.shared.cancelWaiting()
         case "openURL": if let u = URL(string: str("url")), u.scheme == "https" { NSWorkspace.shared.open(u) }
         case "settings":
             guard let v = m["values"] as? [String: Any] else { return }
